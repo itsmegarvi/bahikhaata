@@ -31,10 +31,14 @@
         <h1 id="signInTitle">Spendmark</h1>
         <p class="muted">Track household spending. Every expense is private unless you share it.</p>
         <button id="signInBtn" class="btn primary" type="button">Sign in with Google</button>
-        <p class="note">Invited to a household? Signing in with the invited Google account joins it. The household admin can see all expenses, including private ones, but cannot edit or delete yours.</p>
+        <p class="note">Invited to a household? Sign in with the invited Google account to join it. If you already use Spendmark, you will be asked whether to join. In a household, the admin can see all expenses, including private ones, but cannot edit or delete yours.</p>
         <p id="signInNote" class="note hidden"></p>
         <p id="signInError" class="error hidden" role="alert"></p>
       </div>
+    </section>
+
+    <section id="viewJoin" class="view center hidden" aria-labelledby="joinTitle">
+      <div id="joinRoot" class="card join"></div>
     </section>
 
     <section id="viewSetupError" class="view center hidden">

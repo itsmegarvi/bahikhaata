@@ -14,7 +14,8 @@ export const ADMIN_NOTICE = 'Everyone you invite can add their own expenses. The
 
 const removeText = (name) => `Remove ${name} from the household?\n\n`
   + `${name} loses access to this household straight away. Their past expenses stay in the household `
-  + 'and remain visible to you. They need a new invite to rejoin.';
+  + 'and remain visible to you. To come back they need a new invite from you: the next time they open '
+  + 'Spendmark they are offered to join it, or to start their own household.';
 
 /**
  * @param {{hid: string, role: string|null, user: {uid: string, email?: string|null}}} session
@@ -64,7 +65,7 @@ export function mountSettings(session) {
       <ul id="inviteList" class="people"></ul>
       <h4>Members</h4>
       <ul id="memberList" class="people"></ul>
-      <p class="muted tiny">Invites are single-use: the invited person joins when they first sign in with that Google account.</p>
+      <p class="muted tiny">Invites are single-use. The invited person joins by signing in with that Google account; if they already use Spendmark, they are asked whether to join when they next open it.</p>
     </div>` : ''}`;
 
   const defVis = $('#defVis');
@@ -85,7 +86,7 @@ export function mountSettings(session) {
       wasMember = true;
       showVis(m.defaultVisibility === 'shared' ? 'shared' : 'private');
     } else if (wasMember) {
-      toast('You are no longer a member of this household. Reload to continue.');
+      toast('The admin removed you from this household. Close and reopen Spendmark to join again with a new invite or start your own household.');
     }
   }, () => {}));
 

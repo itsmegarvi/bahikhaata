@@ -26,3 +26,24 @@ export function checkInvite(input, { ownEmail, pending }) {
   }
   return { ok: true, email };
 }
+
+/**
+ * What the join card must warn about before a user leaves their current household (ruling R26).
+ * null when the household is trivially empty: they are its only member and own no expenses there.
+ * A null count means "could not tell" (offline, or not readable) and warns as if non-empty.
+ * @param {{ownExpenses: number|null, otherMembers: number|null}} footprint
+ * @returns {string|null}
+ */
+export function joinWarning({ ownExpenses, otherMembers }) {
+  if (ownExpenses === 0 && otherMembers === 0) return null;
+  const parts = [];
+  if (ownExpenses === null) {
+    parts.push('Anything you logged in your current household stays there and will no longer be visible to you.');
+  } else if (ownExpenses > 0) {
+    parts.push(ownExpenses === 1
+      ? 'Your 1 expense stays in your current household and will no longer be visible to you.'
+      : `Your ${ownExpenses} expenses stay in your current household and will no longer be visible to you.`);
+  }
+  if (otherMembers !== 0) parts.push('You will also leave your current household and its members.');
+  return parts.join(' ');
+}

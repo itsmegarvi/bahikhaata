@@ -60,95 +60,186 @@ const newMember = (user, role) => ({
   role,
 });
 
-// Find the user's household, joining by invite or creating one when there is none.
-// Order (each step only when the previous found nothing):
-//   1. users/{uid} pointer -> members/{uid} in that household -> its role.
-//   2. An invite for the user's verified, lowercased email -> join as 'member': create
-//      members/{uid}, delete the invite (single-use) and write the pointer in one commit.
-//   3. Create a new household with the user as admin, in one commit.
-// Steps 2 and 3 run in a transaction that re-reads the pointer, so two tabs or devices
-// signing in at the same moment end up in ONE household: the loser's transaction retries,
-// sees the winner's pointer and returns that household instead of writing.
-// "Not found" only counts when the server said so, the invite query is read from the
-// server, and transactions always go to the server, so an offline device never joins or
-// creates a stray household: it throws instead, and the caller falls back to its cached hid.
+// Invites for the user's verified, lowercased email, as [{hid, email, ref}], read from the server.
+// The rules only let a verified email read them; an unverified user gets [].
+async function findInvites(db, user) {
+  if (!user.emailVerified || !user.email) return [];
+  const { getDocsFromServer, query, collectionGroup, where, limit } = fs;
+  const snap = await getDocsFromServer(
+    query(collectionGroup(db, 'invites'), where('email', '==', user.email.toLowerCase()), limit(10)),
+  );
+  return snap.docs.map((d) => ({ hid: d.data().hid, email: d.data().email, ref: d.ref }));
+}
+
+// Inside a transaction: join the invite's household as 'member' (members/{uid}, invite deleted
+// because it is single-use, users/{uid} pointer written) in one commit. Shared by first sign-in
+// (ensureHousehold step 2) and the join card (joinInvitedHousehold).
+function joinInTx(tx, db, user, inviteRef, hid) {
+  tx.set(fs.doc(db, 'households', hid, 'members', user.uid), newMember(user, 'member'));
+  tx.delete(inviteRef);
+  tx.set(fs.doc(db, 'users', user.uid), { hid });
+  return { hid, role: 'member' };
+}
+
+// Inside a transaction: a new household with this user as admin, in one commit.
+function createInTx(tx, db, user, householdRef) {
+  const hid = householdRef.id;
+  tx.set(householdRef, { adminUid: user.uid, name: 'Home', createdAt: Date.now() });
+  tx.set(fs.doc(db, 'households', hid, 'members', user.uid), newMember(user, 'admin'));
+  tx.set(fs.doc(db, 'users', user.uid), { hid });
+  return { hid, role: 'admin' };
+}
+
+// Inside a transaction: the user's current membership via the pointer, or null.
+async function currentInTx(tx, db, uid) {
+  const p = await tx.get(fs.doc(db, 'users', uid));
+  if (!p.exists()) return null;
+  const { hid } = p.data();
+  const m = await tx.get(fs.doc(db, 'households', hid, 'members', uid));
+  return m.exists() ? { hid, role: m.data().role } : null;
+}
+
+// A racing join can be rejected outright rather than retried: when another tab or device has
+// already consumed the invite, the rules deny this commit (no invite left). If that other call
+// joined `wantHid` (any hid when null) for us, return what it wrote; otherwise rethrow.
+async function recoverDeniedJoin(db, uid, err, wantHid = null) {
+  if (err?.code !== 'permission-denied') throw err;
+  const p = await fs.getDocFromServer(fs.doc(db, 'users', uid));
+  if (!p.exists()) throw err;
+  const { hid } = p.data();
+  if (wantHid && hid !== wantHid) throw err;
+  const m = await fs.getDocFromServer(fs.doc(db, 'households', hid, 'members', uid));
+  if (!m.exists()) throw err;
+  return { hid, role: m.data().role };
+}
+
+/**
+ * Find the user's household. Never switches a user between households by itself (ruling R26).
+ * Resolves one of:
+ *   {hid, role}                              the household to enter;
+ *   {hid, role, pendingInvite: {hid, email}} a member somewhere, with an invite to ANOTHER
+ *                                            household: the app shows the join card;
+ *   {hid: null, role: null, removed: true [, pendingInvite]}
+ *                                            the pointer is stale (the admin removed them): the
+ *                                            app shows the join card or the "removed" screen.
+ * Steps:
+ *   1. users/{uid} pointer -> members/{uid} in that household. When it is a membership, also look
+ *      for an invite to another household (server only; offline that check is skipped quietly).
+ *      When the members doc is gone (removed), report removed, with any pending invite.
+ *   2. No pointer (brand-new user): an invite for their verified, lowercased email -> join as
+ *      'member' straight away (joinInTx).
+ *   3. No pointer and no invite: create a household with them as admin (createInTx).
+ * Steps 2 and 3 run in a transaction that re-reads the pointer, so two tabs or devices signing
+ * in at the same moment end up in ONE household. "Not found" only counts when the server said
+ * so, so an offline device never joins or creates a stray household: it throws instead, and the
+ * caller falls back to its cached hid.
+ */
 export async function ensureHousehold(user) {
   requireDb();
   // Capture the client for this call, so a later initDb() never mixes instances mid-call.
   const db = currentDb;
-  const { doc, getDoc, getDocFromServer, getDocsFromServer, collection, collectionGroup, query, where, limit, runTransaction } = fs;
+  const { doc, getDoc, collection, runTransaction } = fs;
   const uid = user.uid;
   const pointerRef = doc(db, 'users', uid);
-  const memberRef = (hid) => doc(db, 'households', hid, 'members', uid);
 
-  // 1. Existing membership via the pointer (fast path, no transaction).
+  // 1. Existing pointer (fast path, no transaction).
   // getDoc serves from the local cache when offline, so a returning user starts offline.
   const pointer = await getDoc(pointerRef);
   if (!pointer.exists()) requireServer(pointer);
   else {
     const { hid } = pointer.data();
-    const member = await getDoc(memberRef(hid));
-    if (member.exists()) return { hid, role: member.data().role };
+    const member = await getDoc(doc(db, 'households', hid, 'members', uid));
+    if (member.exists()) {
+      const current = { hid, role: member.data().role };
+      let invites = [];
+      try { invites = await findInvites(db, user); } catch { /* offline or unavailable: carry on */ }
+      const other = invites.find((i) => i.hid !== hid);
+      return other ? { ...current, pendingInvite: { hid: other.hid, email: other.email } } : current;
+    }
     requireServer(member);
-    // Stale pointer (the admin removed this member): fall through and overwrite it.
+    // Stale pointer: the admin removed this member. Never create a household silently.
+    // Any invite counts here, including a fresh one to the household they were removed from.
+    const [other] = await findInvites(db, user);
+    return other
+      ? { hid: null, role: null, removed: true, pendingInvite: { hid: other.hid, email: other.email } }
+      : { hid: null, role: null, removed: true };
   }
 
-  // 2a. Look for an invite. The rules only let a verified email read or consume one.
-  // Collection-group queries cannot run inside a transaction, so this stays outside; the
-  // transaction re-reads the invite doc itself before consuming it.
-  let inviteRef = null;
-  if (user.emailVerified && user.email) {
-    const email = user.email.toLowerCase();
-    const invites = await getDocsFromServer(
-      query(collectionGroup(db, 'invites'), where('email', '==', email), limit(1)),
-    );
-    if (!invites.empty) inviteRef = invites.docs[0].ref;
-  }
+  // 2a. Brand-new user: look for an invite. Collection-group queries cannot run inside a
+  // transaction, so this stays outside; the transaction re-reads the invite doc before using it.
+  const inviteRef = (await findInvites(db, user))[0]?.ref || null;
 
   // New household id, chosen once so transaction retries do not mint more ids.
   const householdRef = doc(collection(db, 'households'));
 
-  // A racing join can be rejected outright rather than retried: when the other call has
-  // already consumed the invite, the rules deny this commit (no invite left). In that case
-  // the other call has joined for us, so read the result it wrote.
-  const recoverFromDeniedJoin = async (err) => {
-    if (err?.code !== 'permission-denied' || !inviteRef) throw err;
-    const p = await getDocFromServer(pointerRef);
-    if (!p.exists()) throw err;
-    const { hid } = p.data();
-    const m = await getDocFromServer(memberRef(hid));
-    if (!m.exists()) throw err;
-    return { hid, role: m.data().role };
-  };
-
   return runTransaction(db, async (tx) => {
     // Re-check the pointer: another tab or device may have joined or created meanwhile.
-    const current = await tx.get(pointerRef);
-    if (current.exists()) {
-      const { hid } = current.data();
-      const member = await tx.get(memberRef(hid));
-      if (member.exists()) return { hid, role: member.data().role };
-    }
+    const current = await currentInTx(tx, db, uid);
+    if (current) return current;
 
     // 2b. Join by invite, if it is still there.
     if (inviteRef) {
       const inv = await tx.get(inviteRef);
-      if (inv.exists()) {
-        const { hid } = inv.data();
-        tx.set(memberRef(hid), newMember(user, 'member'));
-        tx.delete(inviteRef);
-        tx.set(pointerRef, { hid });
-        return { hid, role: 'member' };
-      }
+      if (inv.exists()) return joinInTx(tx, db, user, inviteRef, inv.data().hid);
     }
 
     // 3. New household, this user as admin.
-    const hid = householdRef.id;
-    tx.set(householdRef, { adminUid: uid, name: 'Home', createdAt: Date.now() });
-    tx.set(memberRef(hid), newMember(user, 'admin'));
-    tx.set(pointerRef, { hid });
-    return { hid, role: 'admin' };
-  }).catch(recoverFromDeniedJoin);
+    return createInTx(tx, db, user, householdRef);
+  }).catch((err) => (inviteRef ? recoverDeniedJoin(db, uid, err) : Promise.reject(err)));
+}
+
+// The join card's Join button: join the invited household (ruling R26). One transaction re-reads
+// the invite, creates members/{uid} as 'member', deletes the invite and overwrites the pointer.
+// The user's previous household is left as it is (it cannot be deleted); their expenses there
+// stay theirs but the app no longer shows them. Rejects with code 'invite-gone' when the invite
+// was revoked or used meanwhile. A second tab joining at the same moment resolves the same way.
+/** @param {{uid: string, email?: string|null, emailVerified?: boolean, displayName?: string|null}} user
+ *  @param {{hid: string, email: string}} pendingInvite @returns {Promise<{hid: string, role: string}>} */
+export async function joinInvitedHousehold(user, pendingInvite) {
+  requireDb();
+  const db = currentDb;
+  const { hid, email } = pendingInvite;
+  const inviteRef = fs.doc(db, 'households', hid, 'invites', String(email).toLowerCase());
+  const gone = () => Object.assign(
+    new Error('This invite is no longer there: it was revoked or already used. Ask the admin for a new one.'),
+    { code: 'invite-gone' },
+  );
+  try {
+    return await fs.runTransaction(db, async (tx) => {
+      const current = await currentInTx(tx, db, user.uid);
+      if (current && current.hid === hid) return current; // already joined (another tab)
+      const inv = await tx.get(inviteRef);
+      if (!inv.exists()) throw gone();
+      return joinInTx(tx, db, user, inviteRef, hid);
+    });
+  } catch (err) {
+    if (err?.code === 'invite-gone') throw err;
+    try {
+      return await recoverDeniedJoin(db, user.uid, err, hid);
+    } catch {
+      // Reading a missing invite is denied by the rules (they check its email), so a denial
+      // here may mean the invite is gone: ask the server whether it still exists.
+      if (err?.code === 'permission-denied') {
+        let invites = null;
+        try { invites = await findInvites(db, user); } catch { /* fall through to err */ }
+        if (invites && !invites.some((i) => i.hid === hid)) throw gone();
+      }
+      throw err;
+    }
+  }
+}
+
+// The "removed" screen's "Start my own household" button: the old create-as-admin path, in a
+// transaction that re-checks the pointer (two taps or two tabs end up in one household).
+export async function startOwnHousehold(user) {
+  requireDb();
+  const db = currentDb;
+  const householdRef = fs.doc(fs.collection(db, 'households'));
+  return fs.runTransaction(db, async (tx) => {
+    const current = await currentInTx(tx, db, user.uid);
+    if (current) return current;
+    return createInTx(tx, db, user, householdRef);
+  });
 }
 
 /* ---------------- expenses ---------------- */

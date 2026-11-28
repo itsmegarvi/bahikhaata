@@ -6,7 +6,7 @@ Every expense is **private by default**. Sharing is per expense. **The household
 
 **App address (once set up):** `https://<your-username>.github.io/spendmark/`
 
-## What works so far (v0.2.0)
+## What works so far (v0.5.0)
 - Google sign-in.
 - First sign-in creates your household, with you as admin. Someone you invite joins your household when they sign in with the invited Google account. Anyone else who signs in gets their own, separate household.
 - Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings**.
@@ -71,14 +71,15 @@ Use **Firestore Database**, not **Realtime Database**. Deploy the rules again wh
 
 ## Family
 
-**Privacy statement.** Everyone you invite can add their own expenses. Their expenses are private by default; they can share individual expenses with the household. As the household admin you can see all expenses, including private ones, but you cannot edit or delete theirs. Tell family members this before they join. (The app shows this on the invite form, members see "The household admin can see all expenses." in their Settings, and the sign-in screen says it too.)
+**Privacy statement.** Everyone you invite can add their own expenses. Their expenses are private by default; they can share individual expenses with the household. As the household admin you can see all expenses, including private ones, but you cannot edit or delete theirs. Tell family members this before they join. (The app shows this on the invite form and on the join card, members see "The household admin can see all expenses." in their Settings, and the sign-in screen says it too.)
 
 - **Inviting (admin):** **Settings → Family**, type the family member's Google account email, tap **Invite**. Emails are case-insensitive. The invite shows under **Pending invites** until it is used; **Revoke** cancels it.
-- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. That first sign-in joins your household. Ask them to sign in for the first time *after* you invite them: someone who already signed in got their own household, and a later invite does not move them (v1 cannot move an account between households).
+- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. Someone signing in for the first time joins straight away. Someone who already uses Spendmark (and so already has a household of their own) sees a **join card** the next time they open the app: "You've been invited to join a household", with the invited email, the privacy notice, and **Join** / **Not now**. Nothing switches until they tap **Join**. **Not now** opens their current household and asks again at the next app start.
+- **What happens to the old household when you join:** it stays where it is, unreachable from the app. It cannot be deleted (Firestore rules never allow deleting a household), and expenses cannot be moved between households. If it is empty (you are its only member and logged nothing there), Join just works. Otherwise the card says plainly how many of your expenses stay behind and will no longer be visible to you, and asks you to confirm a second time.
 - **Invites are single-use:** joining uses the invite up, so it disappears from **Pending invites**.
 - **What is private and what is shared:** every expense starts private (**Settings → Default visibility for new expenses** can change that per person), and each expense has its own **Shared with household** switch. A member sees their own expenses plus the ones anyone marked shared. The **Dashboard** offers **Mine** and **Household shared**.
 - **What the admin can see:** everything in the household, including private expenses, through the extra **Everyone** view on the Dashboard. The admin cannot edit or delete anyone else's expenses. Members cannot see who else is in the household (only the admin sees the member list), and category names are visible to everyone, so give sensitive things neutral names.
-- **Removing a member (admin):** **Settings → Family → Remove**. They lose access to the household straight away; their past expenses stay in the household and remain visible to the admin. To come back they need a new invite, and they must not open the app between being removed and being re-invited: the next time they open it without an invite, they get their own, empty household instead (and then stay there, as above).
+- **Removing a member (admin):** **Settings → Family → Remove**. They lose access to the household straight away; their past expenses stay in the household and remain visible to the admin. The next time they open the app they see "You were removed from a household" with **Start my own household** and **Try again** (which checks for a new invite). To bring them back, invite them again: they then get the join card.
 
 ## Notes
 - **Sign-in problems:** `auth/unauthorized-domain` means `<your-username>.github.io` is missing from **Authorized domains**. If Google sign-in fails inside the installed app, sign in once in a normal Chrome tab.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkInvite, normaliseEmail } from '../src/family.js';
+import { checkInvite, joinWarning, normaliseEmail } from '../src/family.js';
 
 test('normaliseEmail trims and lowercases', () => {
   assert.equal(normaliseEmail('  B@Example.COM '), 'b@example.com');
@@ -37,4 +37,21 @@ test('checkInvite says "already invited" for an email with a pending invite, wha
   assert.equal(r.ok, false);
   assert.equal(r.already, true);
   assert.match(r.error, /already invited/i);
+});
+
+test('joinWarning: a trivially empty household (only member, no expenses) needs no warning', () => {
+  assert.equal(joinWarning({ ownExpenses: 0, otherMembers: 0 }), null);
+});
+
+test('joinWarning: own expenses are counted plainly', () => {
+  assert.equal(joinWarning({ ownExpenses: 3, otherMembers: 0 }),
+    'Your 3 expenses stay in your current household and will no longer be visible to you.');
+  assert.equal(joinWarning({ ownExpenses: 1, otherMembers: 0 }),
+    'Your 1 expense stays in your current household and will no longer be visible to you.');
+});
+
+test('joinWarning: other members or unknown counts still warn', () => {
+  assert.match(joinWarning({ ownExpenses: 0, otherMembers: 2 }), /leave your current household/);
+  assert.match(joinWarning({ ownExpenses: 2, otherMembers: null }), /Your 2 expenses stay.*leave your current household/s);
+  assert.match(joinWarning({ ownExpenses: null, otherMembers: 0 }), /Anything you logged in your current household stays there/);
 });

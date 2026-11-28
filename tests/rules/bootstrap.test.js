@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import * as fs from 'firebase/firestore';
-import { initDb, ensureHousehold } from '../../src/db.js';
+import { initDb, ensureHousehold, startOwnHousehold } from '../../src/db.js';
 
 const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, setLogLevel } = fs;
 
@@ -159,7 +159,9 @@ describe('ensureHousehold: second user without an invite', () => {
 });
 
 describe('ensureHousehold: stale pointer', () => {
-  test('a member removed by the admin is not treated as a member; they get their own household', async () => {
+  // Edited by ruling R26: a removed member no longer gets a household silently; ensureHousehold
+  // reports { removed: true } and "Start my own household" (startOwnHousehold) creates one.
+  test('a member removed by the admin is not treated as a member; they get their own household only when they ask', async () => {
     const { user: alice } = signInAs('alice');
     const { hid } = await ensureHousehold(alice);
     await invite('alice', hid, 'bob@example.com');
@@ -170,7 +172,10 @@ describe('ensureHousehold: stale pointer', () => {
     await assertSucceeds(deleteDoc(doc(adminDb, 'households', hid, 'members', 'bob')));
 
     signInAs('bob', { email: 'bob@example.com' });
-    const res = await ensureHousehold(bob);
+    const before = await householdCount();
+    assert.deepEqual(await ensureHousehold(bob), { hid: null, role: null, removed: true });
+    assert.equal(await householdCount(), before);
+    const res = await startOwnHousehold(bob);
     assert.notEqual(res.hid, hid);
     assert.equal(res.role, 'admin');
     assert.deepEqual(await rawDoc('users', 'bob'), { hid: res.hid });

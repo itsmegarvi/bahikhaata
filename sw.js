@@ -24,6 +24,7 @@ const SHELL = [
   'src/views/entry.js',
   'src/views/expenses.js',
   'src/views/import.js',
+  'src/views/join.js',
   'src/views/settings.js',
   'src/import/pdfItems.js',
   'src/import/tableParser.js',

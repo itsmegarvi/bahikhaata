@@ -2,7 +2,10 @@
 import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
-import { ensureHousehold, initDb, listenCategories, listenExpenses, listenSubcategories, seedStarterCategories } from './db.js';
+import {
+  ensureHousehold, initDb, joinInvitedHousehold, listenCategories, listenExpenses, listMembers, listenSubcategories,
+  loadOwnExpenses, seedStarterCategories, startOwnHousehold,
+} from './db.js';
 import { toCsv, toJson } from './export.js';
 import { todayLocal } from './dates.js';
 import { emulatorSetup, isEmulatorMode } from './emulator.js';
@@ -10,11 +13,12 @@ import { mountDashboard } from './views/dashboard.js';
 import { mountEntry } from './views/entry.js';
 import { mountExpenses } from './views/expenses.js';
 import { mountImport } from './views/import.js';
+import { renderJoinCard, renderRemoved } from './views/join.js';
 import { mountSettings } from './views/settings.js';
 
 export const VERSION = '0.5.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
-const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
+const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewJoin', 'viewApp'];
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -75,6 +79,14 @@ function readCachedHousehold(uid) {
     return v && typeof v.hid === 'string' ? v : null;
   } catch {
     return null;
+  }
+}
+
+function clearCachedHousehold(uid) {
+  try {
+    localStorage.removeItem(cacheKey(uid));
+  } catch {
+    // Storage unavailable: nothing cached.
   }
 }
 
@@ -205,14 +217,15 @@ function unmountSettings() {
   settingsScreen = null;
 }
 
+// The uid whose join card was dismissed with "Not now" in this app run: no nagging until the
+// next app start (ruling R26).
+let inviteDismissedFor = null;
+
 async function enterApp(user) {
   showView('viewLoading');
   let household;
   try {
     household = await ensureHousehold(user);
-    writeCachedHousehold(user.uid, household);
-    // Idempotent (flag on the household doc); a failure here must not block sign-in.
-    if (household.role === 'admin') seedStarterCategories(household.hid).catch(() => {});
   } catch (e) {
     household = readCachedHousehold(user.uid);
     if (!household) {
@@ -224,8 +237,24 @@ async function enterApp(user) {
     }
   }
   if (session.user?.uid !== user.uid) return; // signed out or switched meanwhile
-  session.hid = household.hid;
-  session.role = household.role;
+  if (household.removed) clearCachedHousehold(user.uid); // never reopen the old household offline
+  if (household.pendingInvite && (household.removed || inviteDismissedFor !== user.uid)) {
+    showJoinCard(user, household);
+  } else if (household.removed) {
+    showRemoved(user);
+  } else {
+    enterHousehold(user, household);
+  }
+}
+
+// Mount the app for a household the user is a member of.
+function enterHousehold(user, { hid, role }) {
+  if (session.user?.uid !== user.uid) return;
+  writeCachedHousehold(user.uid, { hid, role });
+  // Idempotent (flag on the household doc); a failure here must not block sign-in.
+  if (role === 'admin') seedStarterCategories(hid).catch(() => {});
+  session.hid = hid;
+  session.role = role;
   renderSettings();
   unmountSettings();
   settingsScreen = mountSettings(session);
@@ -237,6 +266,47 @@ async function enterApp(user) {
   importScreen = mountImport(session);
   showView('viewApp');
   showTab(location.hash.slice(1)); // after showView, so the amount field can take focus
+}
+
+const doSignOut = () => signOut().catch(() => {});
+
+// How much the user leaves behind in their current household, for the join card's warning.
+// A count that cannot be read (offline; members are readable by the admin only) is null.
+async function footprint(user, { hid, role }) {
+  const [ownExpenses, otherMembers] = await Promise.all([
+    loadOwnExpenses(hid, user.uid).then((rows) => rows.filter((r) => !r.deleted).length, () => null),
+    role === 'admin'
+      ? once((cb, err) => listMembers(hid, cb, err)).then((rows) => rows.filter((m) => m.uid !== user.uid).length, () => null)
+      : Promise.resolve(null),
+  ]);
+  return { ownExpenses, otherMembers };
+}
+
+function showJoinCard(user, household) {
+  const { pendingInvite, removed } = household;
+  renderJoinCard($('#joinRoot'), {
+    email: pendingInvite.email,
+    removed: Boolean(removed),
+    loadFootprint: removed ? null : () => footprint(user, household),
+  }, {
+    onJoin: async () => enterHousehold(user, await joinInvitedHousehold(user, pendingInvite)),
+    onNotNow: () => {
+      inviteDismissedFor = user.uid;
+      if (removed) showRemoved(user);
+      else enterHousehold(user, household);
+    },
+    onSignOut: doSignOut,
+  });
+  showView('viewJoin');
+}
+
+function showRemoved(user) {
+  renderRemoved($('#joinRoot'), {
+    onStartOwn: async () => enterHousehold(user, await startOwnHousehold(user)),
+    onRetry: () => enterApp(user),
+    onSignOut: doSignOut,
+  });
+  showView('viewJoin');
 }
 
 // Fields left undefined keep what they show, so a redirect sign-in error is not wiped by
@@ -297,7 +367,6 @@ function start() {
     }
   });
 
-  const doSignOut = () => signOut().catch(() => {});
   $('#signOutBtn').addEventListener('click', doSignOut);
   $('#setupSignOutBtn').addEventListener('click', doSignOut);
   $('#retryBtn').addEventListener('click', () => session.user && enterApp(session.user));

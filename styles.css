@@ -278,6 +278,13 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; }
 .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #exportMsg:empty { display: none; }
 
+/* ---------- Join card and removed screen ---------- */
+.join { max-width: 420px; width: 100%; }
+.join h1 { font-size: 22px; margin: 0 0 12px; }
+.join-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.join-actions p { flex-basis: 100%; margin: 0 0 4px; }
+.join .link { margin-top: 8px; }
+
 /* ---------- Settings: family ---------- */
 #settingsFamily h4 { margin: 16px 0 6px; font-size: 14px; color: var(--muted); font-weight: 600; }
 .invite-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
