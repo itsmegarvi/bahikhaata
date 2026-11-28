@@ -587,11 +587,35 @@ export async function archiveCategory(hid, id) {
   await fs.updateDoc(docRef(hid, 'categories', id), { archived: true });
 }
 
+export async function unarchiveCategory(hid, id) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'categories', id), { archived: false });
+}
+
+// Rename touches only the name (kind and archived stay), trimmed, at most 40 characters.
+function cleanName(name) {
+  const clean = String(name ?? '').trim().slice(0, 40);
+  if (!clean) throw new Error('A category name cannot be empty');
+  return clean;
+}
+export async function renameCategory(hid, id, name) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'categories', id), { name: cleanName(name) });
+}
+
 export const listenSubcategories = (hid, cb, onError) => listenCollection(hid, 'subcategories', cb, onError);
 export const saveSubcategory = (hid, sub) => saveInCollection(hid, 'subcategories', sub, ['categoryId', 'name', 'archived']);
 export async function archiveSubcategory(hid, id) {
   requireDb();
   await fs.updateDoc(docRef(hid, 'subcategories', id), { archived: true });
+}
+export async function unarchiveSubcategory(hid, id) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'subcategories', id), { archived: false });
+}
+export async function renameSubcategory(hid, id, name) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'subcategories', id), { name: cleanName(name) });
 }
 
 // Seed the starter categories once per household. Runs in a transaction that checks and sets

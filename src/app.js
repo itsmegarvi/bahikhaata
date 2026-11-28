@@ -15,6 +15,7 @@ import { mountExpenses } from './views/expenses.js';
 import { mountImport } from './views/import.js';
 import { renderJoinCard, renderRemoved } from './views/join.js';
 import { mountSettings } from './views/settings.js';
+import { mountCategories } from './views/categories.js';
 import { backgroundAction, backgroundErrorAction, setupErrorText } from './startup.js';
 import { toast } from './ui.js';
 
@@ -213,10 +214,13 @@ function renderSettings() {
 }
 
 let settingsScreen = null; // { unmount } while signed in
+let categoriesCard = null; // { unmount } while signed in (Settings > Categories)
 
 function unmountSettings() {
   settingsScreen?.unmount();
   settingsScreen = null;
+  categoriesCard?.unmount();
+  categoriesCard = null;
 }
 
 // The uid whose join card was dismissed with "Not now" in this app run: no nagging until the
@@ -325,6 +329,7 @@ function enterHousehold(user, { hid, role }) {
   renderSettings();
   unmountSettings();
   settingsScreen = mountSettings(session);
+  categoriesCard = mountCategories(session);
   unmountAddScreen();
   addScreen = mountAddScreen();
   unmountDashboard();

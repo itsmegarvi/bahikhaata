@@ -8,6 +8,7 @@ import {
   initDb, addExpense, updateExpense, deleteExpense, listenExpenses,
   listenCategories, saveCategory, archiveCategory,
   listenSubcategories, saveSubcategory, archiveSubcategory, seedStarterCategories,
+  renameCategory, unarchiveCategory, renameSubcategory, unarchiveSubcategory,
 } from '../../src/db.js';
 import { starterCategories } from '../../src/seed.js';
 
@@ -200,6 +201,27 @@ describe('categories and subcategories', () => {
     await archiveSubcategory(HID, sid);
     const rows = await nextRows((cb, e) => listenSubcategories(HID, cb, e));
     assert.deepEqual(rows.map((r) => [r.id, r.archived, r.categoryId]), [[sid, true, 'c1']]);
+  });
+
+  // I5 (final review): the Settings Categories card renames and unarchives.
+  test('a member renames and unarchives a category and a subcategory (allowed); a stranger cannot (denied)', async () => {
+    as('bob');
+    const id = await saveCategory(HID, { name: 'Pets', icon: '🐶', color: '#aaa', kind: 'expense' });
+    const sid = await saveSubcategory(HID, { categoryId: id, name: 'Food' });
+    await renameCategory(HID, id, '  Pet care ');
+    await renameSubcategory(HID, sid, 'Vet');
+    await archiveCategory(HID, id);
+    await archiveSubcategory(HID, sid);
+    await unarchiveCategory(HID, id);
+    await unarchiveSubcategory(HID, sid);
+    assert.deepEqual(await rawDoc('households', HID, 'categories', id), { name: 'Pet care', icon: '🐶', color: '#aaa', kind: 'expense', archived: false });
+    assert.deepEqual(await rawDoc('households', HID, 'subcategories', sid), { categoryId: id, name: 'Vet', archived: false });
+    await assert.rejects(renameCategory(HID, id, '   '), /name/i);
+    as('stranger');
+    await assert.rejects(renameCategory(HID, id, 'Hacked'));
+    await assert.rejects(unarchiveSubcategory(HID, sid));
+    await assert.rejects(renameSubcategory(HID, sid, 'Hacked'));
+    assert.equal((await rawDoc('households', HID, 'categories', id)).name, 'Pet care');
   });
 
   test('a non-member cannot write categories', async () => {

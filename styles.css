@@ -303,6 +303,20 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; }
 .people li:first-child { border-top: 0; }
 .people .grow { flex: 1; min-width: 0; }
 
+/* ---------- Settings: categories ---------- */
+.cat-list > li { display: block; }
+.cat-head { gap: 8px; }
+.cat-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.cat-row.archived .grow, .cat-sub.archived .grow { color: var(--muted); }
+.cat-subs { margin: 6px 0 0 18px; }
+.cat-sub-add { margin: 6px 0 4px 18px; }
+.cat-sub-add input, #catAddKind {
+  flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 16px;
+}
+#catAddKind { flex: none; }
+#catMsg:empty { display: none; }
+
 /* ---------- Import ---------- */
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
