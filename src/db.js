@@ -148,9 +148,11 @@ async function recoverDeniedJoin(db, uid, err, wantHid) {
  *      transaction that re-reads the pointer, so two tabs or devices signing in at the same
  *      moment end up in ONE household.
  * "Not found" only counts when the server said so, so an offline device never creates a stray
- * household: it throws instead, and the caller falls back to its cached hid.
+ * household: it throws instead, and the caller stays in its cached household. With
+ * { create: false } step 3 is skipped and {hid: null, role: null, newUser: true, pendingInvites: []}
+ * is returned (the app's background check, which already shows a cached household).
  */
-export async function ensureHousehold(user) {
+export async function ensureHousehold(user, { create = true } = {}) {
   requireDb();
   // Capture the client for this call, so a later initDb() never mixes instances mid-call.
   const db = currentDb;
@@ -187,6 +189,9 @@ export async function ensureHousehold(user) {
   // invited them). The join card lists every invite with the inviter's email.
   const invites = (await findInvites(db, user)).map(publicInvite);
   if (invites.length) return { hid: null, role: null, newUser: true, pendingInvites: invites };
+  // The app's background check (create: false) never creates a household: the device already
+  // shows one, so a missing pointer is reported (newUser, no invites) instead.
+  if (!create) return { hid: null, role: null, newUser: true, pendingInvites: [] };
 
   // New household id, chosen once so transaction retries do not mint more ids.
   const householdRef = doc(collection(db, 'households'));

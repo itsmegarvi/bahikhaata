@@ -23,6 +23,8 @@ test('removed: the removed screen; removed with an invite: the join card (never 
 
 test('no pointer on the server (newUser) is treated like removed', () => {
   assert.deepEqual(backgroundAction(cached, { hid: null, role: null, newUser: true, pendingInvites: [inv] }), { kind: 'join' });
+  // ensureHousehold(user, {create: false}) with no pointer and no invite: closed, never a new household.
+  assert.deepEqual(backgroundAction(cached, { hid: null, role: null, newUser: true, pendingInvites: [] }), { kind: 'removed' });
 });
 
 test('the server names another household: moved (never switched silently)', () => {

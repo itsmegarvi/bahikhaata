@@ -203,6 +203,18 @@ describe('ensureHousehold: invited user', () => {
   });
 });
 
+// I6: the app's background check runs with create: false and must never create a household.
+describe('ensureHousehold: create false (background check)', () => {
+  test('no pointer and no invite: reports newUser without creating anything; an existing member is unaffected', async () => {
+    const { user: dan } = signInAs('dan');
+    assert.deepEqual(await ensureHousehold(dan, { create: false }), { hid: null, role: null, newUser: true, pendingInvites: [] });
+    assert.equal(await householdCount(), 0);
+    assert.equal(await rawDoc('users', 'dan'), undefined);
+    const own = await ensureHousehold(dan);
+    assert.deepEqual(await ensureHousehold(dan, { create: false }), own);
+  });
+});
+
 describe('ensureHousehold: second user without an invite', () => {
   test('gets their own household and is not added to anyone else', async () => {
     const { user: alice } = signInAs('alice');

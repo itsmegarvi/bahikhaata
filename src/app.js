@@ -235,7 +235,7 @@ async function enterApp(user) {
   const cached = readCachedHousehold(user.uid);
   if (cached) {
     enterHousehold(user, cached);
-    ensureHousehold(user).then(
+    ensureHousehold(user, { create: false }).then(
       (household) => onBackground(user, cached, household),
       (err) => onBackgroundError(user, cached, err),
     );
