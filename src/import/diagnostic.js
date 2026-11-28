@@ -8,8 +8,18 @@ import { groupLines } from './tableParser.js';
 
 const FIRST_LINE = 'Spendmark layout diagnostic (digits=9, letters=a, header labels kept)';
 
-/** Letters (and the combining marks that spell them) become `a`, numbers `9`; the rest is kept. */
-const mask = (text) => text.replace(/[\p{L}\p{M}]/gu, 'a').replace(/\p{N}/gu, '9');
+/**
+ * Allowlist: only ASCII space/punctuation/symbols and currency symbols survive. Letters and the
+ * marks that spell them become `a`, numbers `9`, and every other character (enclosed or
+ * regional-indicator letters, tag and zero-width characters, controls, lone surrogates) `?`,
+ * one per code point.
+ */
+const maskChar = (c) => {
+  if (/[\p{L}\p{M}]/u.test(c)) return 'a';
+  if (/\p{N}/u.test(c)) return '9';
+  return /^[\x20-\x7e]$/.test(c) || /\p{Sc}/u.test(c) ? c : '?';
+};
+const mask = (text) => Array.from(text, maskChar).join('');
 
 /**
  * Text kept as typed: the whole item is a recognised header label. Printable ASCII only, so a

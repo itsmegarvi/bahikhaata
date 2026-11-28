@@ -87,9 +87,27 @@ test('fixture end to end: no raw data survives, only 9 as a digit outside coordi
   const noCoords = body.replace(/\bp\d+ /g, '').replace(/\b[xyw]=\d+(\.\d)?/g, '');
   assert.ok(!/[0-8]/.test(noCoords), 'digit other than 9 outside coordinates');
   assert.ok(/9/.test(noCoords));
+  assert.ok(!/[^\x00-\x7f]/.test(noCoords), 'non-ASCII character in output');
   // letters: only 'a' or letters of whole-item header labels
   const letters = noCoords.replace(/\b(Date|Details|Debit|Credit|Balance|Closing Balance|Ref No\.)(?=( :)?( \||$))/gm, '');
   assert.ok(!/[b-zA-Z]/.test(letters), 'unmasked letter');
+});
+
+test('enclosed and regional-indicator letters, tag characters, zero-width and lone surrogates become ?', () => {
+  const body = (t) => lines(layoutDiagnostic([it(1, 1, 1, t)]))[1].replace('p1 y=1.0 | x=1.0 ', '');
+  const enc = '\u24B6\u24D1\u{1F150}\u{1F1E6}\u{1F1E7}\u249C';
+  assert.equal(body(enc), '??????');
+  for (const ch of [...enc]) assert.ok(!layoutDiagnostic([it(1, 1, 1, enc)]).includes(ch));
+  assert.equal(body('\u{E0041}\u{E0042}'), '??');
+  assert.equal(body('a\u200Bb\u200D'), 'a?a?');
+  assert.doesNotThrow(() => layoutDiagnostic([it(1, 1, 1, 'x\uD800y\uDC00')]));
+  assert.equal(body('x\uD800y\uDC00'), 'a?a?');
+  assert.equal(body('\u{E0041}\u{E0042}Date'), '??aaaa');
+});
+
+test('rupee sign and ASCII punctuation are kept', () => {
+  const out = layoutDiagnostic([it(1, 1, 1, '\u20B9 / @ . , - : ( ) 5')]);
+  assert.equal(lines(out)[1], 'p1 y=1.0 | x=1.0 \u20B9 / @ . , - : ( ) 9');
 });
 
 test('output is pure: input is not mutated and results repeat', () => {
