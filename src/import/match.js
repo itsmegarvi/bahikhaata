@@ -1,0 +1,61 @@
+// Match imported transactions to unlinked manual entries (pure, no I/O).
+
+/** @typedef {import('./types.js').Txn} Txn */
+/** @typedef {import('../db.js').Expense} Expense */
+
+const WINDOW_DAYS = 3; // inclusive
+const DAY_MS = 86400000;
+
+function dayNumber(date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date));
+  if (!m) return null;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS;
+}
+
+function eligible(e) {
+  return e && e.source === 'manual' && !e.refKey && !e.deleted;
+}
+
+/**
+ * Pair each imported txn with at most one unlinked manual expense of the same type and amount
+ * dated within 3 days (inclusive), one-to-one. Pairs are chosen greedily over all candidates:
+ * closest date first, then the earliest manual `createdAt`, then list order.
+ * @param {(Txn & {refKey: string})[]} txns
+ * @param {Expense[]} manual
+ * @returns {Map<number, Expense>} txn index -> manual expense
+ */
+export function findMergeCandidates(txns, manual) {
+  const result = new Map();
+  if (!Array.isArray(txns) || !Array.isArray(manual)) return result;
+
+  const pool = manual
+    .map((e, j) => ({ e, j, day: eligible(e) ? dayNumber(e.date) : null }))
+    .filter((c) => c.day !== null);
+
+  const pairs = [];
+  txns.forEach((t, i) => {
+    const tDay = dayNumber(t.date);
+    if (tDay === null) return;
+    for (const c of pool) {
+      if (c.e.amountPaise !== t.amountPaise || c.e.type !== t.type) continue;
+      const diff = Math.abs(c.day - tDay);
+      if (diff <= WINDOW_DAYS) pairs.push({ i, j: c.j, e: c.e, diff });
+    }
+  });
+
+  pairs.sort(
+    (a, b) =>
+      a.diff - b.diff ||
+      (a.e.createdAt ?? Infinity) - (b.e.createdAt ?? Infinity) ||
+      a.i - b.i ||
+      a.j - b.j,
+  );
+
+  const usedManual = new Set();
+  for (const p of pairs) {
+    if (result.has(p.i) || usedManual.has(p.j)) continue;
+    result.set(p.i, p.e);
+    usedManual.add(p.j);
+  }
+  return result;
+}
