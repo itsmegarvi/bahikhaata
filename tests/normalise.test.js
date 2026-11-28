@@ -127,3 +127,34 @@ test('flags accumulate, order of rows preserved, nothing dropped', () => {
   assert.deepEqual(out[2].flags, ['bad-date', 'no-amount', 'bad-balance']);
   assert.deepEqual(normaliseRows([]), []);
 });
+
+test('number-typed XLSX cells are read, not erased', () => {
+  const t = one({ date: 45678, debit: 250, balance: 1000.5, ref: 4897694162092 });
+  assert.deepEqual(t, { date: '2025-01-21', details: 'UPI/x', type: 'expense', amountPaise: 25000,
+    balancePaise: 100050, ref: '4897694162092', flags: [] });
+  const u = one({ credit: 250.5 });
+  assert.deepEqual([u.type, u.amountPaise, u.flags], ['income', 25050, []]);
+  assert.equal(one({ debit: 0 }).flags[0], 'zero-amount');
+});
+
+test('null and undefined cells are empty', () => {
+  const t = one({ date: '1 Feb 2025', debit: null, credit: undefined, balance: null, ref: undefined });
+  assert.deepEqual([t.amountPaise, t.balancePaise, t.ref, t.flags], [0, null, null, ['no-amount']]);
+});
+
+test('unreadable non-empty cells are flagged', () => {
+  for (const bad of [NaN, Infinity, true, {}]) {
+    assert.deepEqual(one({ date: bad, debit: 1 }).flags, ['bad-date']);
+    assert.deepEqual(one({ debit: bad }).flags, ['bad-amount']);
+    assert.deepEqual(one({ credit: bad }).type, 'income');
+    assert.deepEqual(one({ debit: 1, balance: bad }).flags, ['bad-balance']);
+  }
+});
+
+test('amounts: largest safe paise accepted, first unsafe rejected', () => {
+  const ok = one({ debit: '90071992547409.91', balance: '90071992547409.91' });
+  assert.deepEqual([ok.amountPaise, ok.balancePaise, ok.flags], [9007199254740991, 9007199254740991, []]);
+  const bad = one({ debit: '90071992547409.92', balance: '90071992547409.92' });
+  assert.deepEqual([bad.amountPaise, bad.balancePaise, bad.flags], [0, null, ['bad-amount', 'bad-balance']]);
+  assert.deepEqual(one({ debit: '9007199254740991' }).flags, ['bad-amount']);
+});

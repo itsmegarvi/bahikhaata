@@ -74,13 +74,29 @@ const GROUPING_OK = /^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})$/;
 function strictAmount(text) {
   const a = parseAmount(text);
   if (!a) return null;
+  if (!Number.isSafeInteger(a.paise)) return null; // >= 2^53 paise cannot be exact
   return GROUPING_OK.test(/\d[\d,]*/.exec(text)[0]) ? a : null;
 }
 
-const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+// Cells may be non-strings (XLSX numbers). Finite numbers become their string form; numbers above 2^53 are
+// already inexact when they reach us (e.g. a long numeric ref), which nothing here can repair.
+// null/undefined are empty. NaN, Infinity, booleans and objects are unreadable (UNREADABLE), so the caller
+// flags the row instead of letting it look clean.
+const UNREADABLE = Symbol('unreadable');
+function read(v) {
+  if (typeof v === 'string') return v.replace(/\s+/g, ' ').trim();
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return UNREADABLE;
+}
+const clean = (v) => {
+  const t = read(v);
+  return t === UNREADABLE ? '' : t;
+};
 
 /** @returns {'empty'|'bad'|{paise:number}} */
 function cell(text) {
+  if (text === UNREADABLE) return 'bad';
   if (text === '') return 'empty';
   const a = strictAmount(text);
   return a ? { paise: a.paise } : 'bad';
@@ -117,6 +133,7 @@ function chooseAmount(debitText, creditText) {
 
 // CR suffix or none: positive; DR suffix: negative (overdrawn). Empty/unparseable: null.
 function chooseBalance(text) {
+  if (text === UNREADABLE) return { balancePaise: null, bad: true };
   if (text === '') return { balancePaise: null, bad: false };
   const a = strictAmount(text);
   if (!a) return { balancePaise: null, bad: true };
@@ -131,11 +148,11 @@ export function normaliseRows(rows) {
   return rows.map((r) => {
     const flags = [];
     const rawDate = clean(r.date);
-    const date = normaliseDate(rawDate);
+    const date = read(r.date) === UNREADABLE ? null : normaliseDate(rawDate);
     if (date === null) flags.push('bad-date');
-    const amt = chooseAmount(clean(r.debit), clean(r.credit));
+    const amt = chooseAmount(read(r.debit), read(r.credit));
     flags.push(...amt.flags);
-    const bal = chooseBalance(clean(r.balance));
+    const bal = chooseBalance(read(r.balance));
     if (bal.bad) flags.push('bad-balance');
     const ref = clean(r.ref);
     return {
