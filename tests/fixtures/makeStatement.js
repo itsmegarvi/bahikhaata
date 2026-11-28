@@ -10,12 +10,14 @@ import PDFDocument from 'pdfkit';
 
 /** @typedef {import('../../src/import/types.js').Item} Item */
 /**
- * @typedef {{date: string, details: string, debit?: string, credit?: string, balance: string, ref?: string}} FixtureRow
+ * @typedef {{date: string, details: string, debit?: string, credit?: string, balance: string, ref?: string,
+ *   valueDate?: string}} FixtureRow
  */
 
 export const PAGE = { width: 595.28, height: 841.89, margin: 40 };
-export const LABELS = { date: 'Date', details: 'Details', debit: 'Debit', credit: 'Credit', balance: 'Balance', ref: 'Ref No.' };
-export const WIDTHS = { date: 50, details: 225, debit: 55, credit: 55, balance: 65, ref: 65 };
+export const LABELS = { date: 'Date', details: 'Details', debit: 'Debit', credit: 'Credit', balance: 'Balance', ref: 'Ref No.',
+  valueDate: 'Value Date' };
+export const WIDTHS = { date: 50, details: 225, debit: 55, credit: 55, balance: 65, ref: 65, valueDate: 50 };
 export const FONT_SIZE = 7;
 export const LINE = 14; // distance between table lines
 const AMOUNT_COLS = new Set(['debit', 'credit', 'balance']);
@@ -29,7 +31,8 @@ const PREAMBLE_VALUE_X = 170;
  *
  * @param {object} opts
  * @param {string[]} opts.columnOrder column ids left to right, any subset/permutation of
- *   date, details, debit, credit, balance, ref
+ *   date, details, debit, credit, balance, ref, valueDate (a second date column, as on real SBI
+ *   statements; its cells come from each row's `valueDate`)
  * @param {FixtureRow[]} opts.rows
  * @param {boolean} [opts.preamble] title, account details and account summary blocks above the table (page 1)
  * @param {boolean} [opts.repeatHeader] draw the header row again at the top of every later page
