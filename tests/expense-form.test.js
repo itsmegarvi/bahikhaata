@@ -63,6 +63,38 @@ test('forUpdate: blanks become null so the field is cleared', () => {
   assert.equal(r.input.subcategoryId, null);
 });
 
+// C1: an edit must never rewrite the stored direction just because the category's kind differs.
+test('edit: imported income row under an expense-kind category keeps income after a note edit', () => {
+  const original = { type: 'income', categoryId: 'food', source: 'import', refKey: 'k1' };
+  const r = expenseFormToInput(form({ note: 'refund' }), { forUpdate: true, original });
+  assert.equal(r.input.type, 'income');
+});
+
+test('edit: unchanged category keeps the stored type for manual rows too', () => {
+  const original = { type: 'expense', categoryId: 'food', source: 'manual' };
+  assert.equal(expenseFormToInput(form({ categoryKind: 'income' }), { forUpdate: true, original }).input.type, 'expense');
+});
+
+test('edit: category changed on an imported row keeps the statement direction', () => {
+  const original = { type: 'income', categoryId: 'salary', source: 'import', refKey: 'k1' };
+  assert.equal(expenseFormToInput(form({ categoryId: 'food', categoryKind: 'expense' }), { forUpdate: true, original }).input.type, 'income');
+  // a merged manual row (refKey, source manual) also keeps its direction
+  const merged = { type: 'expense', categoryId: 'food', source: 'manual', refKey: 'k2' };
+  assert.equal(expenseFormToInput(form({ categoryId: 'salary', categoryKind: 'income' }), { forUpdate: true, original: merged }).input.type, 'expense');
+});
+
+test('edit: category changed to a transfer kind makes it a transfer; back out of transfer uses the kind', () => {
+  const imported = { type: 'expense', categoryId: 'food', source: 'import', refKey: 'k1' };
+  assert.equal(expenseFormToInput(form({ categoryId: 'xfer', categoryKind: 'transfer' }), { forUpdate: true, original: imported }).input.type, 'transfer');
+  const wasTransfer = { type: 'transfer', categoryId: 'xfer', source: 'import', refKey: 'k1' };
+  assert.equal(expenseFormToInput(form({ categoryId: 'salary', categoryKind: 'income' }), { forUpdate: true, original: wasTransfer }).input.type, 'income');
+});
+
+test('edit: category changed on a manual row follows the new category kind', () => {
+  const original = { type: 'expense', categoryId: 'food', source: 'manual' };
+  assert.equal(expenseFormToInput(form({ categoryId: 'salary', categoryKind: 'income' }), { forUpdate: true, original }).input.type, 'income');
+});
+
 test('expenseToFormValues round-trips a stored row', () => {
   const row = { type: 'expense', amountPaise: 9950, date: '2026-11-01', categoryId: 'food', subcategoryId: 'z', note: 'n', visibility: 'shared' };
   const v = expenseToFormValues(row);

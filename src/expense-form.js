@@ -22,6 +22,27 @@ function amountError(text) {
   return { paise: parsed.paise };
 }
 
+const KINDS = new Set(['expense', 'income', 'transfer']);
+
+/**
+ * The stored type for a new row or an edit. A new row takes the category's kind. An edit keeps
+ * the stored type unless the category changed (an imported refund filed under Food stays income
+ * when only the note is edited). When it did change: a transfer-kind category makes a transfer;
+ * an imported or linked row (source 'import' or a refKey) keeps its statement direction; a
+ * manual row follows the new kind. A row leaving a transfer has no stored direction, so the new
+ * kind decides.
+ */
+function typeFor(v, original) {
+  const kind = KINDS.has(v.categoryKind) ? v.categoryKind : 'expense';
+  if (!original) return kind;
+  const stored = KINDS.has(original.type) ? original.type : 'expense';
+  if (v.categoryId === original.categoryId) return stored;
+  if (kind === 'transfer') return 'transfer';
+  const fromStatement = original.source === 'import' || (typeof original.refKey === 'string' && original.refKey);
+  if (fromStatement && stored !== 'transfer') return stored;
+  return kind;
+}
+
 /**
  * @typedef {Object} FormValues
  * @property {string} amount what the user typed, in rupees
@@ -37,10 +58,11 @@ function amountError(text) {
 /**
  * Validate the form and build the ExpenseInput for addExpense, or (forUpdate) the patch for
  * updateExpense, where a blank optional field is null so it gets cleared.
+ * `original` is the stored row being edited ({type, categoryId, source, refKey}); see typeFor.
  * @param {FormValues} v
  * @returns {{ok: true, input: object} | {ok: false, errors: {amount?: string, category?: string, date?: string}}}
  */
-export function expenseFormToInput(v, { forUpdate = false } = {}) {
+export function expenseFormToInput(v, { forUpdate = false, original = null } = {}) {
   const errors = {};
   const amount = amountError(v.amount);
   if (amount.error) errors.amount = amount.error;
@@ -49,7 +71,7 @@ export function expenseFormToInput(v, { forUpdate = false } = {}) {
   if (Object.keys(errors).length) return { ok: false, errors };
 
   const input = {
-    type: v.categoryKind || 'expense',
+    type: typeFor(v, original),
     amountPaise: amount.paise,
     date: v.date,
     categoryId: v.categoryId,

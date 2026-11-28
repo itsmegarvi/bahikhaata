@@ -130,7 +130,7 @@ export function mountEntry(session, { onCatalog } = {}) {
   function onSubmit(ev) {
     ev.preventDefault();
     const editing = state.editing;
-    const res = expenseFormToInput(readForm(), { forUpdate: !!editing });
+    const res = expenseFormToInput(readForm(), { forUpdate: !!editing, original: editing });
     showErrors(res.ok ? {} : res.errors);
     if (!res.ok) {
       if (res.errors.amount) el.amount.focus();
