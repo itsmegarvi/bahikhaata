@@ -59,6 +59,17 @@ service cloud.firestore {
         && resource.data.email == request.auth.token.email.lower();
     }
 
+    // users/{uid}: pointer {hid} to the household the user belongs to, so sign-in finds
+    // it without a collection-group query on members. Owner only. It grants nothing by
+    // itself: membership is still the members/{uid} doc.
+    match /users/{userId} {
+      allow read, delete: if signedIn() && userId == uid();
+      allow create, update: if signedIn()
+        && userId == uid()
+        && request.resource.data.keys().hasOnly(['hid'])
+        && request.resource.data.hid is string;
+    }
+
     match /households/{hid} {
       allow read: if signedIn() && (resource.data.adminUid == uid() || isMember(hid));
       allow create: if signedIn() && request.resource.data.adminUid == uid();

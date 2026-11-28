@@ -1,0 +1,183 @@
+// Spendmark app shell: sign-in, household bootstrap, bottom-nav screens, offline state.
+import { firebaseConfig } from '../firebase-config.js';
+import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
+import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
+import { ensureHousehold, initDb } from './db.js';
+
+export const VERSION = '0.1.0';
+const TABS = ['add', 'dashboard', 'import', 'settings'];
+const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
+
+const $ = (sel) => document.querySelector(sel);
+
+// What the rest of the app reads. Later tasks import this.
+export const session = { user: null, hid: null, role: null };
+
+/* ---------------- views and tabs ---------------- */
+
+function showView(id) {
+  for (const v of VIEWS) $(`#${v}`).classList.toggle('hidden', v !== id);
+  $('#tabs').classList.toggle('hidden', id !== 'viewApp');
+}
+
+function showTab(name) {
+  if (!TABS.includes(name)) name = 'add';
+  for (const s of document.querySelectorAll('[data-screen]')) {
+    s.classList.toggle('hidden', s.dataset.screen !== name);
+  }
+  for (const b of document.querySelectorAll('[data-tab]')) {
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+}
+
+for (const b of document.querySelectorAll('[data-tab]')) {
+  b.addEventListener('click', () => {
+    if (location.hash !== `#${b.dataset.tab}`) location.hash = b.dataset.tab;
+    else showTab(b.dataset.tab);
+  });
+}
+addEventListener('hashchange', () => showTab(location.hash.slice(1)));
+
+/* ---------------- online / offline ---------------- */
+
+function renderNetwork() {
+  const online = navigator.onLine;
+  const dot = $('#netDot');
+  dot.classList.toggle('offline', !online);
+  dot.title = online ? 'Online' : 'Offline';
+  dot.setAttribute('aria-label', dot.title);
+  $('#offlineBanner').classList.toggle('hidden', online);
+}
+addEventListener('online', renderNetwork);
+addEventListener('offline', renderNetwork);
+
+/* ---------------- household cache (for offline start) ---------------- */
+
+const cacheKey = (uid) => `spendmark.household.${uid}`;
+
+function readCachedHousehold(uid) {
+  try {
+    const v = JSON.parse(localStorage.getItem(cacheKey(uid)) || 'null');
+    return v && typeof v.hid === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedHousehold(uid, value) {
+  try {
+    localStorage.setItem(cacheKey(uid), JSON.stringify(value));
+  } catch {
+    // Storage unavailable (private mode): the app still works online.
+  }
+}
+
+/* ---------------- signed-in flow ---------------- */
+
+function renderSettings() {
+  const { user, hid, role } = session;
+  $('#accountInfo').textContent = `Signed in as ${user.displayName || user.email || 'you'}${user.email ? ` (${user.email})` : ''}.`;
+  $('#householdInfo').textContent = role === 'admin'
+    ? 'You are the admin of this household.'
+    : 'You are a member of this household.';
+  $('#householdInfo').dataset.hid = hid;
+}
+
+async function enterApp(user) {
+  showView('viewLoading');
+  let household;
+  try {
+    household = await ensureHousehold(user);
+    writeCachedHousehold(user.uid, household);
+  } catch (e) {
+    household = readCachedHousehold(user.uid);
+    if (!household) {
+      $('#setupErrorText').textContent = navigator.onLine
+        ? `Something went wrong while setting up your household (${e.code || e.message}).`
+        : 'You are offline. Connect to the internet once to finish setting up.';
+      showView('viewSetupError');
+      return;
+    }
+  }
+  if (session.user?.uid !== user.uid) return; // signed out or switched meanwhile
+  session.hid = household.hid;
+  session.role = household.role;
+  renderSettings();
+  showTab(location.hash.slice(1));
+  showView('viewApp');
+}
+
+// Fields left undefined keep what they show, so a redirect sign-in error is not wiped by
+// the onUser(null) that may arrive after it.
+function showSignIn({ note, error } = {}) {
+  if (note !== undefined) {
+    $('#signInNote').innerHTML = note; // static markup from this file only
+    $('#signInNote').classList.toggle('hidden', !note);
+  }
+  if (error !== undefined) {
+    $('#signInError').textContent = error;
+    $('#signInError').classList.toggle('hidden', !error);
+  }
+  showView('viewSignIn');
+}
+
+function signInErrorText(e) {
+  if (e?.code === 'auth/unauthorized-domain') {
+    return `Sign-in failed: this site (${location.hostname}) is not in the Firebase project's Authorized domains.`;
+  }
+  return `Sign-in failed${e?.code ? `: ${e.code}` : ''}. ${navigator.onLine ? 'Please try again.' : 'You are offline.'}`;
+}
+
+/* ---------------- start ---------------- */
+
+function start() {
+  $('#version').textContent = VERSION;
+  renderNetwork();
+
+  if (!isConfigured(firebaseConfig)) {
+    $('#signInBtn').disabled = true;
+    showSignIn({
+      note: 'Firebase isn\'t set up yet. Replace the placeholder values in <code>firebase-config.js</code> with your project\'s web config (see README.md).',
+    });
+    return;
+  }
+
+  const app = initFirebase(firebaseConfig);
+  initDb(fs, fs.initializeFirestore(app, {
+    localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }),
+  }));
+
+  redirectResult().catch((e) => showSignIn({ error: signInErrorText(e) }));
+
+  $('#signInBtn').addEventListener('click', async () => {
+    $('#signInBtn').disabled = true;
+    showSignIn({ error: '' });
+    try {
+      await signIn(); // onUser takes it from here
+    } catch (e) {
+      if (e?.code !== 'auth/popup-closed-by-user') showSignIn({ error: signInErrorText(e) });
+    } finally {
+      $('#signInBtn').disabled = false;
+    }
+  });
+
+  const doSignOut = () => signOut().catch(() => {});
+  $('#signOutBtn').addEventListener('click', doSignOut);
+  $('#setupSignOutBtn').addEventListener('click', doSignOut);
+  $('#retryBtn').addEventListener('click', () => session.user && enterApp(session.user));
+
+  onUser((user) => {
+    session.user = user;
+    session.hid = null;
+    session.role = null;
+    if (user) enterApp(user);
+    else showSignIn();
+  });
+}
+
+start();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Spendmark</title>
+  <meta name="description" content="Household expense tracker. Private by default.">
+  <meta name="theme-color" content="#12161a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f6f5" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28"><span>Spendmark</span></div>
+    <span id="netDot" class="dot" role="status" aria-label="Online" title="Online"></span>
+  </header>
+
+  <main>
+    <section id="viewLoading" class="view center">
+      <p class="muted">Loading…</p>
+    </section>
+
+    <section id="viewSignIn" class="view center hidden" aria-labelledby="signInTitle">
+      <div class="card signin">
+        <img src="icons/icon.svg" alt="" width="64" height="64">
+        <h1 id="signInTitle">Spendmark</h1>
+        <p class="muted">Track household spending. Every expense is private unless you share it.</p>
+        <button id="signInBtn" class="btn primary" type="button">Sign in with Google</button>
+        <p id="signInNote" class="note hidden"></p>
+        <p id="signInError" class="error hidden" role="alert"></p>
+      </div>
+    </section>
+
+    <section id="viewSetupError" class="view center hidden">
+      <div class="card">
+        <h2>Can't finish setting up</h2>
+        <p id="setupErrorText" class="muted"></p>
+        <div class="row gap">
+          <button id="retryBtn" class="btn primary" type="button">Try again</button>
+          <button id="setupSignOutBtn" class="btn" type="button">Sign out</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="viewApp" class="view hidden">
+      <p id="offlineBanner" class="banner hidden">You're offline. Changes sync when you're back online.</p>
+
+      <section class="screen" data-screen="add" aria-labelledby="addTitle">
+        <h2 id="addTitle">Add</h2>
+        <div class="card placeholder"><p class="muted">Adding expenses arrives in the next update.</p></div>
+      </section>
+
+      <section class="screen hidden" data-screen="dashboard" aria-labelledby="dashTitle">
+        <h2 id="dashTitle">Dashboard</h2>
+        <div class="card placeholder"><p class="muted">Weekly, monthly and yearly totals arrive in a later update.</p></div>
+      </section>
+
+      <section class="screen hidden" data-screen="import" aria-labelledby="importTitle">
+        <h2 id="importTitle">Import</h2>
+        <div class="card placeholder"><p class="muted">Bank statement import arrives in a later update. Statements never leave this device.</p></div>
+      </section>
+
+      <section class="screen hidden" data-screen="settings" aria-labelledby="settingsTitle">
+        <h2 id="settingsTitle">Settings</h2>
+        <div class="card">
+          <h3>Account</h3>
+          <p id="accountInfo"></p>
+          <p id="householdInfo" class="muted"></p>
+          <button id="signOutBtn" class="btn" type="button">Sign out</button>
+        </div>
+        <div class="card">
+          <h3>Privacy</h3>
+          <p>New expenses are private by default. <strong>The household admin can see all expenses</strong>, including private ones, but cannot edit or delete yours.</p>
+        </div>
+        <p class="muted tiny center-text">Spendmark <span id="version"></span></p>
+      </section>
+    </section>
+  </main>
+
+  <nav id="tabs" class="tabbar hidden" aria-label="Main">
+    <button type="button" data-tab="add" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
+    </button>
+    <button type="button" data-tab="dashboard">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Dashboard</span>
+    </button>
+    <button type="button" data-tab="import">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg><span>Import</span>
+    </button>
+    <button type="button" data-tab="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span>
+    </button>
+  </nav>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

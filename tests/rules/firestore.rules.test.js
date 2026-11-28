@@ -477,3 +477,29 @@ describe('imports', () => {
     await assertFails(setDoc(hh(cDb(), 'imports', 'c1'), { ownerUid: C, fileName: 'c.pdf' }));
   });
 });
+
+describe('users/{uid} pointer docs', () => {
+  test('owner creates, reads, updates and deletes own pointer', async () => {
+    await assertSucceeds(setDoc(doc(bDb(), 'users', B), { hid: HID }));
+    await assertSucceeds(getDoc(doc(bDb(), 'users', B)));
+    await assertSucceeds(setDoc(doc(bDb(), 'users', B), { hid: 'h2' }));
+    await assertSucceeds(deleteDoc(doc(bDb(), 'users', B)));
+  });
+
+  test('another user, the admin, or anon cannot read or write it', async () => {
+    await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users', B), { hid: HID }));
+    await assertFails(getDoc(doc(cDb(), 'users', B)));
+    await assertFails(getDoc(doc(adminDb(), 'users', B)));
+    await assertFails(getDoc(doc(anonDb(), 'users', B)));
+    await assertFails(setDoc(doc(cDb(), 'users', B), { hid: 'h2' }));
+    await assertFails(deleteDoc(doc(adminDb(), 'users', B)));
+    await assertFails(setDoc(doc(cDb(), 'users', 'newUser'), { hid: HID }));
+  });
+
+  test('pointer holds only a string hid', async () => {
+    await assertSucceeds(setDoc(doc(bDb(), 'users', B), { hid: HID }));
+    await assertFails(setDoc(doc(bDb(), 'users', B), { hid: HID, role: 'admin' }));
+    await assertFails(setDoc(doc(bDb(), 'users', B), { hid: 7 }));
+    await assertFails(setDoc(doc(bDb(), 'users', B), {}));
+  });
+});
