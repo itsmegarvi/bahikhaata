@@ -274,3 +274,6 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; }
 .legend .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .legend .amt { font-weight: 600; white-space: nowrap; }
 .legend .pct { color: var(--muted); font-size: 13px; width: 52px; text-align: right; white-space: nowrap; }
+
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#exportMsg:empty { display: none; }

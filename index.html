@@ -141,6 +141,15 @@
           <button id="signOutBtn" class="btn" type="button">Sign out</button>
         </div>
         <div class="card">
+          <h3>Export</h3>
+          <p class="muted">Download your own expenses. Nothing is sent anywhere.</p>
+          <div class="row-actions">
+            <button id="exportCsvBtn" class="btn" type="button">Export CSV</button>
+            <button id="exportJsonBtn" class="btn" type="button">Export JSON</button>
+          </div>
+          <p id="exportMsg" class="note" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card">
           <h3>Privacy</h3>
           <p>New expenses are private by default. <strong>The household admin can see all expenses</strong>, including private ones, but cannot edit or delete yours.</p>
         </div>

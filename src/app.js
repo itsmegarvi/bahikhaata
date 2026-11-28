@@ -2,13 +2,15 @@
 import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
-import { ensureHousehold, initDb, seedStarterCategories } from './db.js';
+import { ensureHousehold, initDb, listenCategories, listenExpenses, listenSubcategories, seedStarterCategories } from './db.js';
+import { toCsv, toJson } from './export.js';
+import { todayLocal } from './dates.js';
 import { emulatorSetup, isEmulatorMode } from './emulator.js';
 import { mountDashboard } from './views/dashboard.js';
 import { mountEntry } from './views/entry.js';
 import { mountExpenses } from './views/expenses.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
 
@@ -113,6 +115,66 @@ function unmountDashboard() {
   dashboard?.unmount();
   dashboard = null;
 }
+
+/* ---------------- Export ---------------- */
+
+// First snapshot of a listener, then unsubscribe.
+function once(listen) {
+  return new Promise((resolve, reject) => {
+    let unsub = null;
+    let done = false;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      if (unsub) unsub();
+      fn(v);
+    };
+    unsub = listen((rows) => finish(resolve, rows), (err) => finish(reject, err));
+    if (done) unsub();
+  });
+}
+
+function download(filename, mime, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+// Always the caller's own expenses ('mine'), even for the admin.
+async function exportOwn(kind) {
+  const { hid, user } = session;
+  const msg = $('#exportMsg');
+  const buttons = [$('#exportCsvBtn'), $('#exportJsonBtn')];
+  for (const b of buttons) b.disabled = true;
+  msg.textContent = '';
+  try {
+    const [expenses, cats, subs] = await Promise.all([
+      once((cb, err) => listenExpenses(hid, 'mine', user.uid, cb, err)),
+      once((cb, err) => listenCategories(hid, cb, err)),
+      once((cb, err) => listenSubcategories(hid, cb, err)),
+    ]);
+    if (!expenses.length) {
+      msg.textContent = 'You have no expenses to export yet.';
+      return;
+    }
+    const name = `spendmark-expenses-${todayLocal()}`;
+    if (kind === 'csv') download(`${name}.csv`, 'text/csv;charset=utf-8', toCsv(expenses, cats, subs));
+    else download(`${name}.json`, 'application/json', toJson(expenses));
+    msg.textContent = `Exported ${expenses.length} expense${expenses.length === 1 ? '' : 's'}.`;
+  } catch (e) {
+    msg.textContent = `Could not export (${e?.code || e?.message || 'error'}).`;
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
+}
+
+$('#exportCsvBtn').addEventListener('click', () => exportOwn('csv'));
+$('#exportJsonBtn').addEventListener('click', () => exportOwn('json'));
 
 /* ---------------- signed-in flow ---------------- */
 

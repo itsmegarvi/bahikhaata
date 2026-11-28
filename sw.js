@@ -1,6 +1,6 @@
 // Spendmark service worker: precaches the app shell and the vendored libraries so the
 // app opens offline. Bump CACHE whenever any file below changes so installed copies update.
-const CACHE = 'spendmark-v0.3.0';
+const CACHE = 'spendmark-v0.3.1';
 const SHELL = [
   './',
   'index.html',
@@ -18,6 +18,7 @@ const SHELL = [
   'src/aggregate.js',
   'src/charts.js',
   'src/ui.js',
+  'src/export.js',
   'src/views/dashboard.js',
   'src/views/entry.js',
   'src/views/expenses.js',
