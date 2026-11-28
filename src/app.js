@@ -10,8 +10,9 @@ import { mountDashboard } from './views/dashboard.js';
 import { mountEntry } from './views/entry.js';
 import { mountExpenses } from './views/expenses.js';
 import { mountImport } from './views/import.js';
+import { mountSettings } from './views/settings.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
 
@@ -197,6 +198,13 @@ function renderSettings() {
   $('#householdInfo').dataset.hid = hid;
 }
 
+let settingsScreen = null; // { unmount } while signed in
+
+function unmountSettings() {
+  settingsScreen?.unmount();
+  settingsScreen = null;
+}
+
 async function enterApp(user) {
   showView('viewLoading');
   let household;
@@ -219,6 +227,8 @@ async function enterApp(user) {
   session.hid = household.hid;
   session.role = household.role;
   renderSettings();
+  unmountSettings();
+  settingsScreen = mountSettings(session);
   unmountAddScreen();
   addScreen = mountAddScreen();
   unmountDashboard();
@@ -296,6 +306,7 @@ function start() {
     unmountAddScreen();
     unmountDashboard();
     unmountImport();
+    unmountSettings();
     session.user = user;
     session.hid = null;
     session.role = null;

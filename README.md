@@ -9,7 +9,8 @@ Every expense is **private by default**. Sharing is per expense. **The household
 ## What works so far (v0.2.0)
 - Google sign-in.
 - First sign-in creates your household, with you as admin. Someone you invite joins your household when they sign in with the invited Google account. Anyone else who signs in gets their own, separate household.
-- Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings** (Dashboard and Import are placeholders for now).
+- Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings**.
+- **Family:** the admin invites, revokes invites and removes members in **Settings**; everyone picks their default visibility there (see **Family** below).
 - **Add** an expense: type the amount, tap a category, tap a subcategory, tap **Save**. Date defaults to today; note and merchant are optional. Pick **Income** or **Transfer** in the category chips to log those instead. **Shared with household** starts at your default (private).
 - **Recent** list under the form: your expenses plus anything shared with you. **Edit** opens it in the form; **Delete** removes it, with **Undo** for a few seconds. Works offline and syncs later.
 - Works offline after the first visit. Dark and light follow your phone.
@@ -66,7 +67,18 @@ Use **Firestore Database**, not **Realtime Database**. Deploy the rules again wh
 ## 5. Sign in and install
 1. Open the app and tap **Sign in with Google**. Your household is created on the first sign-in, with you as admin.
 2. In Chrome on Android, tap **⋮ → Install app** (or **Add to Home screen**). Spendmark now opens like a normal app and works offline.
-3. Family members: once invites are in the app, add their Google email as an invite, then have them open the same address and sign in with that account.
+3. Family members: see **Family** below.
+
+## Family
+
+**Privacy statement.** Everyone you invite can add their own expenses. Their expenses are private by default; they can share individual expenses with the household. As the household admin you can see all expenses, including private ones, but you cannot edit or delete theirs. Tell family members this before they join. (The app shows this on the invite form, members see "The household admin can see all expenses." in their Settings, and the sign-in screen says it too.)
+
+- **Inviting (admin):** **Settings → Family**, type the family member's Google account email, tap **Invite**. Emails are case-insensitive. The invite shows under **Pending invites** until it is used; **Revoke** cancels it.
+- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. That first sign-in joins your household. Ask them to sign in for the first time *after* you invite them: someone who already signed in got their own household, and a later invite does not move them (v1 cannot move an account between households).
+- **Invites are single-use:** joining uses the invite up, so it disappears from **Pending invites**.
+- **What is private and what is shared:** every expense starts private (**Settings → Default visibility for new expenses** can change that per person), and each expense has its own **Shared with household** switch. A member sees their own expenses plus the ones anyone marked shared. The **Dashboard** offers **Mine** and **Household shared**.
+- **What the admin can see:** everything in the household, including private expenses, through the extra **Everyone** view on the Dashboard. The admin cannot edit or delete anyone else's expenses. Members cannot see who else is in the household (only the admin sees the member list), and category names are visible to everyone, so give sensitive things neutral names.
+- **Removing a member (admin):** **Settings → Family → Remove**. They lose access to the household straight away; their past expenses stay in the household and remain visible to the admin. To come back they need a new invite, and they must not open the app between being removed and being re-invited: the next time they open it without an invite, they get their own, empty household instead (and then stay there, as above).
 
 ## Notes
 - **Sign-in problems:** `auth/unauthorized-domain` means `<your-username>.github.io` is missing from **Authorized domains**. If Google sign-in fails inside the installed app, sign in once in a normal Chrome tab.
@@ -89,7 +101,7 @@ python3 -m http.server 5173   # or: npx serve .   then open http://localhost:517
   ```sh
   PATH=/opt/homebrew/opt/openjdk/bin:$PATH npx firebase emulators:start --only auth,firestore --project demo-spendmark
   ```
-  In another, serve the app (`python3 -m http.server 5173`) and open `http://localhost:5173/?emulator=1` (or `http://127.0.0.1:5173/?emulator=1`). Tap **Sign in with Google**: the Auth emulator shows a fake account picker; **Add new account** with any made-up email (no password, nothing real). Data lives only in the emulator and is gone when it stops. Emulator mode is on only for `localhost`/`127.0.0.1` with `?emulator=1`; on any other host the flag is ignored. To try two people at once, sign in as one on `localhost` and the other on `127.0.0.1` (separate sign-in state). There is no invite screen yet, so to put the second person in the first one's household create `households/<hid>/invites/<their email>` with fields `email`, `hid`, `invitedBy` (the admin's uid) before they sign in, e.g. through the emulator REST API with `Authorization: Bearer owner`.
+  In another, serve the app (`python3 -m http.server 5173`) and open `http://localhost:5173/?emulator=1` (or `http://127.0.0.1:5173/?emulator=1`). Tap **Sign in with Google**: the Auth emulator shows a fake account picker; **Add new account** with any made-up email (no password, nothing real). Data lives only in the emulator and is gone when it stops. Emulator mode is on only for `localhost`/`127.0.0.1` with `?emulator=1`; on any other host the flag is ignored. To try two people at once, sign in as one on `localhost` and the other on `127.0.0.1` (separate sign-in state). To put the second person in the first one's household, invite their made-up email in the first one's **Settings → Family** before the second one signs in for the first time. Emulator accounts created through the fake picker may have `emailVerified: false`, and the rules only let a verified email join: if joining does not happen, mark the account verified in the Auth emulator first (for example its REST API `accounts:update` with `emailVerified: true` and `Authorization: Bearer owner`).
 - `npm run test:rules` runs the Firestore emulator, which needs **JDK 21 or newer**. On macOS: `brew install openjdk`, then run it as `PATH=/opt/homebrew/opt/openjdk/bin:$PATH npm run test:rules`.
 - **Firebase SDK:** `vendor/firebase/<version>/` holds the browser builds of `firebase-app`, `firebase-auth` and `firebase-firestore`, copied from the pinned npm `firebase` package by `npm run vendor:firebase` (which points their internal import at the local copy). To upgrade, change the version in `package.json` (at least two weeks old), `npm install`, `npm run vendor:firebase`, then update the version in the import paths in `src/app.js` and `src/auth.js`, the list in `sw.js`, and bump `CACHE`.
 - **Chart.js:** `vendor/chartjs/<version>/chart.umd.min.js` is the UMD build copied from the pinned npm `chart.js` package (devDependency) by `npm run vendor:chartjs` (`scripts/vendor-chartjs.mjs`, which also copies its MIT licence file). It is loaded from `src/charts.js` on first use of the Dashboard and precached by the service worker; there is no CDN at runtime. To upgrade, change the version in `package.json` (at least two weeks old), `npm install`, `npm run vendor:chartjs`, then update the path in `src/charts.js` and `sw.js` and bump `CACHE`.

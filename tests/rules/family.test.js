@@ -1,0 +1,316 @@
+// Emulator tests for family sharing (Task 15): invites, joining through the real
+// ensureHousehold path, scoped reads, removal and revoking, against the real firestore.rules.
+// Every denial is paired with an allowed case. Run with `npm run test:rules`.
+import { readFileSync } from 'node:fs';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import * as fs from 'firebase/firestore';
+import {
+  initDb, ensureHousehold, addExpense, updateExpense, deleteExpense, listenExpenses,
+  inviteMember, listInvites, revokeInvite, listMembers, removeMember, setDefaultVisibility,
+} from '../../src/db.js';
+
+const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc, writeBatch, setLogLevel } = fs;
+
+let testEnv;
+
+// A fresh rules-enforced client (empty cache) signed in as `uid`, wired into src/db.js.
+function signInAs(uid, { email = `${uid}@example.com`, emailVerified = true, displayName = uid } = {}) {
+  const db = testEnv
+    .authenticatedContext(uid, { email, email_verified: emailVerified, name: displayName })
+    .firestore();
+  initDb(fs, db);
+  return { user: { uid, email, emailVerified, displayName }, db };
+}
+
+const raw = async (fn) => {
+  let out;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => { out = await fn(ctx.firestore()); });
+  return out;
+};
+const rawDoc = (...p) => raw(async (db) => (await getDoc(doc(db, ...p))).data());
+
+// Resolves with the first snapshot a db.js listener delivers, or rejects with its error.
+function nextRows(listen) {
+  return new Promise((resolve, reject) => {
+    const unsub = listen((rows) => { resolve(rows); queueMicrotask(() => unsub()); }, reject);
+  });
+}
+const rowsAs = async (uid, scope, hid) => {
+  signInAs(uid);
+  return nextRows((cb, err) => listenExpenses(hid, scope, uid, cb, err));
+};
+const notes = (rows) => rows.map((r) => r.note).sort();
+const exp = (o = {}) => ({ type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'c1', ...o });
+
+before(async () => {
+  setLogLevel('silent');
+  testEnv = await initializeTestEnvironment({
+    projectId: 'demo-spendmark',
+    firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
+  });
+});
+after(async () => { await testEnv?.cleanup(); });
+
+// The admin signs in first (creating the household through ensureHousehold) and logs one
+// private and one shared expense; then invites B, who joins through ensureHousehold and logs
+// one private and one shared expense.
+let hid;
+let ids;
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  ids = {};
+  const { user: admin } = signInAs('admin', { displayName: 'Admin' });
+  ({ hid } = await ensureHousehold(admin));
+  ids.adminPrivate = await addExpense(hid, exp({ note: 'admin private', visibility: 'private' }), 'admin');
+  ids.adminShared = await addExpense(hid, exp({ note: 'admin shared', visibility: 'shared' }), 'admin');
+  assert.deepEqual(await inviteMember(hid, 'b@example.com'), { status: 'invited', email: 'b@example.com' });
+
+  const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
+  const joined = await ensureHousehold(b);
+  assert.deepEqual(joined, { hid, role: 'member' });
+  ids.bPrivate = await addExpense(hid, exp({ note: 'b private', visibility: 'private' }), 'bee');
+  ids.bShared = await addExpense(hid, exp({ note: 'b shared', visibility: 'shared' }), 'bee');
+});
+
+describe('invites', () => {
+  test('inviteMember writes exactly {email, hid, invitedBy, createdAt}; joining consumed the invite', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'c@example.com');
+    const inv = await rawDoc('households', hid, 'invites', 'c@example.com');
+    assert.deepEqual(Object.keys(inv).sort(), ['createdAt', 'email', 'hid', 'invitedBy']);
+    assert.equal(inv.invitedBy, 'admin');
+    assert.equal(inv.hid, hid);
+    assert.equal(await rawDoc('households', hid, 'invites', 'b@example.com'), undefined); // single-use
+    assert.deepEqual(await rawDoc('households', hid, 'members', 'bee'), {
+      displayName: 'Bee', defaultVisibility: 'private', role: 'member',
+    });
+  });
+
+  test('inviting an email with a pending invite reports already-invited and writes nothing new', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'c@example.com');
+    const before = await rawDoc('households', hid, 'invites', 'c@example.com');
+    assert.deepEqual(await inviteMember(hid, 'C@Example.com'), { status: 'already-invited', email: 'c@example.com' });
+    assert.deepEqual(await rawDoc('households', hid, 'invites', 'c@example.com'), before);
+  });
+
+  test('a member cannot invite (denied); the admin can (allowed)', async () => {
+    signInAs('bee', { email: 'b@example.com' });
+    await assertFails(inviteMember(hid, 'x@example.com'));
+    signInAs('admin');
+    await assertSucceeds(inviteMember(hid, 'x@example.com'));
+  });
+
+  test('listInvites: the admin sees pending invites (allowed); a member cannot list them (denied)', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'c@example.com');
+    await inviteMember(hid, 'd@example.com');
+    const pending = await nextRows((cb, err) => listInvites(hid, cb, err));
+    assert.deepEqual(pending.map((i) => i.email).sort(), ['c@example.com', 'd@example.com']);
+    signInAs('bee', { email: 'b@example.com' });
+    await assert.rejects(nextRows((cb, err) => listInvites(hid, cb, err)), /permission/i);
+  });
+
+  test('an invite typed in mixed case is stored lowercased, and a mixed-case account joins with it', async () => {
+    signInAs('admin');
+    await inviteMember(hid, ' Dee@Example.COM ');
+    assert.ok(await rawDoc('households', hid, 'invites', 'dee@example.com'));
+    const { user: d } = signInAs('dee', { email: 'DEE@example.com' });
+    assert.deepEqual(await ensureHousehold(d), { hid, role: 'member' });
+  });
+
+  test('revokeInvite stops a pending invite from being used; an unrevoked one still works', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'd@example.com');
+    await inviteMember(hid, 'e@example.com');
+    await revokeInvite(hid, 'D@example.com');
+    assert.deepEqual((await nextRows((cb, err) => listInvites(hid, cb, err))).map((i) => i.email), ['e@example.com']);
+
+    const { user: d } = signInAs('dee', { email: 'd@example.com' });
+    const dh = await ensureHousehold(d);
+    assert.notEqual(dh.hid, hid); // their own household instead
+    assert.equal(dh.role, 'admin');
+    await assertFails(getDoc(doc(signInAs('dee', { email: 'd@example.com' }).db, 'households', hid)));
+
+    const { user: e } = signInAs('eve', { email: 'e@example.com' });
+    assert.deepEqual(await ensureHousehold(e), { hid, role: 'member' });
+  });
+
+  test('a member cannot revoke an invite (denied); the admin can (allowed)', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'd@example.com');
+    signInAs('bee', { email: 'b@example.com' });
+    await assertFails(revokeInvite(hid, 'd@example.com'));
+    signInAs('admin');
+    await assertSucceeds(revokeInvite(hid, 'd@example.com'));
+  });
+
+  test('an unverified email cannot join even with an invite; once verified it can', async () => {
+    signInAs('admin');
+    await inviteMember(hid, 'u@example.com');
+
+    // The real path skips the invite and gives them their own household.
+    const { user: u, db: udb } = signInAs('unv', { email: 'u@example.com', emailVerified: false });
+    const uh = await ensureHousehold(u);
+    assert.notEqual(uh.hid, hid);
+    // A hand-built join batch is denied by the rules.
+    const batch = writeBatch(udb);
+    batch.set(doc(udb, 'households', hid, 'members', 'unv'), { displayName: 'U', defaultVisibility: 'private', role: 'member' });
+    batch.delete(doc(udb, 'households', hid, 'invites', 'u@example.com'));
+    await assertFails(batch.commit());
+    assert.ok(await rawDoc('households', hid, 'invites', 'u@example.com')); // still pending
+
+    // The same invite works for a verified account that has not signed in before.
+    const { user: v } = signInAs('ver', { email: 'u@example.com', emailVerified: true });
+    assert.deepEqual(await ensureHousehold(v), { hid, role: 'member' });
+  });
+});
+
+describe('scoped reads after joining', () => {
+  test('the admin sees all four under Everyone', async () => {
+    assert.deepEqual(notes(await rowsAs('admin', 'everyone', hid)), ['admin private', 'admin shared', 'b private', 'b shared']);
+  });
+
+  test("B's mine returns both of B's; B's shared returns only the shared ones", async () => {
+    assert.deepEqual(notes(await rowsAs('bee', 'mine', hid)), ['b private', 'b shared']);
+    assert.deepEqual(notes(await rowsAs('bee', 'shared', hid)), ['admin shared', 'b shared']);
+  });
+
+  test("the admin's shared returns only the shared ones", async () => {
+    assert.deepEqual(notes(await rowsAs('admin', 'shared', hid)), ['admin shared', 'b shared']);
+  });
+
+  test("B cannot read the admin's private expense (denied) but can read the admin's shared one (allowed)", async () => {
+    const { db } = signInAs('bee', { email: 'b@example.com' });
+    await assertFails(getDoc(doc(db, 'households', hid, 'expenses', ids.adminPrivate)));
+    await assertSucceeds(getDoc(doc(db, 'households', hid, 'expenses', ids.adminShared)));
+  });
+
+  test('B cannot run the Everyone query (denied); the admin can (allowed)', async () => {
+    await assert.rejects(rowsAs('bee', 'everyone', hid), /permission/i);
+    await assert.doesNotReject(rowsAs('admin', 'everyone', hid));
+  });
+
+  test('B cannot list members docs (denied) but reads their own (allowed); the admin lists them all', async () => {
+    const { db } = signInAs('bee', { email: 'b@example.com' });
+    await assertFails(getDocs(collection(db, 'households', hid, 'members')));
+    await assertFails(getDoc(doc(db, 'households', hid, 'members', 'admin')));
+    await assertSucceeds(getDoc(doc(db, 'households', hid, 'members', 'bee')));
+    signInAs('bee', { email: 'b@example.com' }); // empty cache: no cached own doc to serve first
+    await assert.rejects(nextRows((cb, err) => listMembers(hid, cb, err)), /permission/i);
+
+    signInAs('admin');
+    const members = await nextRows((cb, err) => listMembers(hid, cb, err));
+    assert.deepEqual(
+      members.map(({ uid, displayName, role }) => ({ uid, displayName, role })).sort((a, b) => a.uid.localeCompare(b.uid)),
+      [{ uid: 'admin', displayName: 'Admin', role: 'admin' }, { uid: 'bee', displayName: 'Bee', role: 'member' }],
+    );
+  });
+
+  test("the admin cannot update or delete B's expenses (denied); B can (allowed)", async () => {
+    signInAs('admin');
+    await assertFails(updateExpense(hid, ids.bPrivate, { note: 'admin edit' }));
+    await assertFails(deleteExpense(hid, ids.bShared, 'manual'));
+    const { db } = signInAs('admin');
+    await assertFails(updateDoc(doc(db, 'households', hid, 'expenses', ids.bShared), { visibility: 'private' }));
+    await assertFails(deleteDoc(doc(db, 'households', hid, 'expenses', ids.bPrivate)));
+
+    signInAs('bee', { email: 'b@example.com' });
+    await assertSucceeds(updateExpense(hid, ids.bPrivate, { note: 'b edit' }));
+    await assertSucceeds(deleteExpense(hid, ids.bShared, 'manual'));
+  });
+
+  test('a third user C with no invite gets their own household and can read nothing in the first', async () => {
+    const { user: c } = signInAs('cy', { email: 'c@example.com' });
+    const ch = await ensureHousehold(c);
+    assert.notEqual(ch.hid, hid);
+    assert.equal(ch.role, 'admin');
+    // C can read their own household (allowed) ...
+    await assertSucceeds(getDoc(doc(signInAs('cy', { email: 'c@example.com' }).db, 'households', ch.hid)));
+    // ... and nothing in the first one (denied).
+    const { db } = signInAs('cy', { email: 'c@example.com' });
+    await assertFails(getDoc(doc(db, 'households', hid)));
+    await assertFails(getDoc(doc(db, 'households', hid, 'expenses', ids.adminShared)));
+    await assertFails(getDoc(doc(db, 'households', hid, 'expenses', ids.bPrivate)));
+    await assertFails(getDocs(collection(db, 'households', hid, 'members')));
+    await assertFails(getDocs(collection(db, 'households', hid, 'invites')));
+    await assertFails(getDocs(collection(db, 'households', hid, 'categories')));
+    for (const scope of ['mine', 'shared', 'everyone']) {
+      if (scope === 'mine') {
+        // The mine query is allowed but returns nothing: C owns nothing there.
+        assert.deepEqual(await rowsAs('cy', 'mine', hid), []);
+      } else {
+        await assert.rejects(rowsAs('cy', scope, hid), /permission/i, scope);
+      }
+    }
+  });
+});
+
+describe('default visibility', () => {
+  test('setDefaultVisibility changes the default new expenses get; another user cannot change it', async () => {
+    signInAs('bee', { email: 'b@example.com' });
+    await setDefaultVisibility(hid, 'bee', 'shared');
+    assert.equal((await rawDoc('households', hid, 'members', 'bee')).defaultVisibility, 'shared');
+    const id = await addExpense(hid, exp({ note: 'defaulted' }), 'bee');
+    assert.equal((await rawDoc('households', hid, 'expenses', id)).visibility, 'shared');
+    await assert.rejects(setDefaultVisibility(hid, 'bee', 'everyone'), /private|shared/);
+
+    signInAs('admin');
+    await assertFails(setDefaultVisibility(hid, 'bee', 'private'));
+    await assertSucceeds(setDefaultVisibility(hid, 'admin', 'shared'));
+  });
+});
+
+describe('removeMember', () => {
+  test('a member cannot remove anyone (denied); the admin cannot remove themselves (denied)', async () => {
+    signInAs('bee', { email: 'b@example.com' });
+    await assertFails(removeMember(hid, 'admin'));
+    signInAs('admin');
+    await assertFails(removeMember(hid, 'admin'));
+  });
+
+  test('after removal B cannot read shared expenses, cannot rejoin without an invite, and rejoins with a fresh one', async () => {
+    // Before removal B reads the shared expenses (allowed).
+    assert.equal((await rowsAs('bee', 'shared', hid)).length, 2);
+
+    signInAs('admin');
+    await removeMember(hid, 'bee');
+    assert.equal(await rawDoc('households', hid, 'members', 'bee'), undefined);
+
+    // Denied: shared expenses, the admin's shared expense, the household doc.
+    await assert.rejects(rowsAs('bee', 'shared', hid), /permission/i);
+    const { db } = signInAs('bee', { email: 'b@example.com' });
+    await assertFails(getDoc(doc(db, 'households', hid, 'expenses', ids.adminShared)));
+    await assertFails(getDoc(doc(db, 'households', hid)));
+    // Their past expenses stay in the household, visible to the admin.
+    assert.deepEqual(notes(await rowsAs('admin', 'everyone', hid)), ['admin private', 'admin shared', 'b private', 'b shared']);
+
+    // Denied: rejoining without an invite (the rules need a pending invite).
+    const { db: bdb } = signInAs('bee', { email: 'b@example.com' });
+    await assertFails(setDoc(doc(bdb, 'households', hid, 'members', 'bee'), { displayName: 'Bee', defaultVisibility: 'private', role: 'member' }));
+
+    // Allowed: after a fresh invite, B signs in again (stale pointer) and rejoins.
+    signInAs('admin');
+    await inviteMember(hid, 'b@example.com');
+    const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
+    assert.deepEqual(await ensureHousehold(b), { hid, role: 'member' });
+    assert.equal((await rowsAs('bee', 'shared', hid)).length, 2);
+  });
+
+  test('a removed member who signs in before a fresh invite gets their own household (known limitation: a later invite is then not picked up)', async () => {
+    signInAs('admin');
+    await removeMember(hid, 'bee');
+    const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
+    const own = await ensureHousehold(b);
+    assert.notEqual(own.hid, hid);
+    assert.equal(own.role, 'admin');
+
+    signInAs('admin');
+    await inviteMember(hid, 'b@example.com');
+    const again = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
+    // ensureHousehold follows the users/{uid} pointer first, so B stays in their own household.
+    assert.deepEqual(await ensureHousehold(again.user), own);
+  });
+});

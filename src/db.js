@@ -270,6 +270,68 @@ export function listenMember(hid, uid, cb, onError = (err) => console.error('lis
   return fs.onSnapshot(docRef(hid, 'members', uid), (snap) => cb(snap.exists() ? snap.data() : null), onError);
 }
 
+// The member's own setting (spec 9): applied to new expenses they add or import.
+/** @param {string} hid @param {string} uid @param {'private'|'shared'} v */
+export async function setDefaultVisibility(hid, uid, v) {
+  requireDb();
+  if (v !== 'private' && v !== 'shared') throw new Error(`Default visibility must be private or shared, not ${v}`);
+  await fs.updateDoc(docRef(hid, 'members', uid), { defaultVisibility: v });
+}
+
+/* ---------------- family (admin only: the rules deny these to members) ---------------- */
+
+// All members of the household, as [{uid, displayName, role, defaultVisibility}] (merchant
+// rules left out). Admin only. Returns the unsubscribe function.
+export function listMembers(hid, cb, onError = (err) => console.error('listMembers', err)) {
+  requireDb();
+  return fs.onSnapshot(colRef(hid, 'members'), (snap) => cb(snap.docs.map((d) => {
+    const { displayName, role, defaultVisibility } = d.data();
+    return { uid: d.id, displayName, role, defaultVisibility };
+  })), onError);
+}
+
+// The admin removes a member: their members doc goes, so they lose access at once. Their past
+// expenses stay in the household (the admin still reads them). Rejoining needs a fresh invite.
+export async function removeMember(hid, uid) {
+  requireDb();
+  await fs.deleteDoc(docRef(hid, 'members', uid));
+}
+
+// Pending invites ([{email, hid, invitedBy, createdAt}], oldest first). Invites are single-use:
+// joining deletes one, so every doc here is still pending. Returns the unsubscribe function.
+export function listInvites(hid, cb, onError = (err) => console.error('listInvites', err)) {
+  requireDb();
+  return fs.onSnapshot(colRef(hid, 'invites'), (snap) => cb(
+    snap.docs.map((d) => d.data()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)),
+  ), onError);
+}
+
+// Invite the Google account with this email (lowercased: invite ids are the lowercased email).
+// Resolves {status: 'invited'|'already-invited', email}; an existing invite is left untouched.
+// Runs in a transaction (server only), which also reads the household's adminUid for invitedBy.
+/** @param {string} hid @param {string} email */
+export async function inviteMember(hid, email) {
+  requireDb();
+  const clean = String(email ?? '').trim().toLowerCase();
+  if (!clean || clean.includes('/')) throw new Error('inviteMember needs an email address');
+  const db = currentDb;
+  const ref = fs.doc(db, 'households', hid, 'invites', clean);
+  return fs.runTransaction(db, async (tx) => {
+    const household = await tx.get(fs.doc(db, 'households', hid));
+    if (!household.exists()) throw new Error('No such household');
+    const existing = await tx.get(ref);
+    if (existing.exists()) return { status: 'already-invited', email: clean };
+    tx.set(ref, { email: clean, hid, invitedBy: household.data().adminUid, createdAt: Date.now() });
+    return { status: 'invited', email: clean };
+  });
+}
+
+/** @param {string} hid @param {string} email */
+export async function revokeInvite(hid, email) {
+  requireDb();
+  await fs.deleteDoc(docRef(hid, 'invites', String(email ?? '').trim().toLowerCase()));
+}
+
 /* ---------------- statement import ---------------- */
 
 // The Firestore API and instance, for src/import/commit.js (batched import writes).
