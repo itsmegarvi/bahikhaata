@@ -19,7 +19,7 @@ import { mountCategories } from './views/categories.js';
 import { backgroundAction, backgroundErrorAction, setupErrorText } from './startup.js';
 import { toast } from './ui.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewJoin', 'viewApp'];
 

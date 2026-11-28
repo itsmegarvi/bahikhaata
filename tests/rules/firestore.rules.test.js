@@ -310,6 +310,21 @@ describe('joining: members/{uid} create', () => {
     await assertFails(join(bDb(), C, member('C', 'member')));
   });
 
+  // I9 (final review): negatives the owner relies on.
+  test("a verified user with a different email cannot consume B's invite with a hand-built batch (denied); B can (allowed)", async () => {
+    await assertFails(join(cDb(), C, member('C', 'member'), { inviteEmail: B_EMAIL }));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      if (!(await getDoc(hh(ctx.firestore(), 'invites', B_EMAIL))).exists()) throw new Error('invite must still be pending');
+    });
+    await assertSucceeds(join(bDb(), B, member('B', 'member')));
+  });
+
+  test('the admin cannot create a members doc for someone else (denied); their own exists already (allowed update)', async () => {
+    await assertFails(setDoc(hh(adminDb(), 'members', C), member('C', 'member')));
+    await assertFails(setDoc(hh(adminDb(), 'members', B), member('B', 'admin')));
+    await assertSucceeds(setDoc(hh(adminDb(), 'members', ADMIN), member('Admin renamed', 'admin')));
+  });
+
   test('invited user cannot grant themselves role admin', async () => {
     await assertFails(join(bDb(), B, member('B', 'admin')));
   });

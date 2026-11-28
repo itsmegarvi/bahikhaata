@@ -2,7 +2,7 @@
 // app opens offline and starts without waiting on the network. Bump CACHE (with VERSION in
 // src/app.js and package.json; tests/sw.test.js checks they agree) whenever any file below
 // changes so installed copies update.
-const CACHE = 'spendmark-v0.5.0';
+const CACHE = 'spendmark-v0.5.1';
 const SHELL = [
   './',
   'index.html',

@@ -1,7 +1,7 @@
 // The service worker (sw.js) run in a fake worker scope: precache and fetch strategy (final review I6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import vm from 'node:vm';
 
 const SRC = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
@@ -101,4 +101,32 @@ test('vendor files stay cache-first', async () => {
   sw.put('vendor/chartjs/4.5.1/chart.umd.min.js', 'chart');
   assert.equal(await (await sw.fire('vendor/chartjs/4.5.1/chart.umd.min.js')).text(), 'chart');
   assert.equal(sw.fetches.length, 0);
+});
+
+// I9 (final review): the precache list matches the app's runtime files, and the three version
+// strings move together so an installed copy always picks up a release.
+const ROOT = new URL('../', import.meta.url);
+const shellOf = (src) => [...src.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+function walk(dir) {
+  return readdirSync(new URL(dir, ROOT)).flatMap((name) => {
+    const rel = `${dir}${name}`;
+    return statSync(new URL(rel, ROOT)).isDirectory() ? walk(`${rel}/`) : [rel];
+  });
+}
+
+test('sw.js SHELL lists exactly the runtime app files, and every vendored path exists', () => {
+  const shell = shellOf(SRC);
+  assert.equal(new Set(shell).size, shell.length, 'no duplicates');
+  const runtime = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'firebase-config.js',
+    ...walk('src/').filter((f) => f.endsWith('.js')), ...walk('icons/')].sort();
+  assert.deepEqual(shell.filter((p) => !p.startsWith('vendor/')).sort(), runtime);
+  for (const p of shell.filter((x) => x.startsWith('vendor/'))) assert.ok(existsSync(new URL(p, ROOT)), `${p} exists`);
+});
+
+test('CACHE, VERSION and package.json agree', () => {
+  const pkg = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8')).version;
+  const version = readFileSync(new URL('src/app.js', ROOT), 'utf8').match(/export const VERSION = '([^']+)'/)[1];
+  const cache = SRC.match(/const CACHE = '([^']+)'/)[1];
+  assert.equal(version, pkg);
+  assert.equal(cache, `spendmark-v${pkg}`);
 });
