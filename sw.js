@@ -1,6 +1,6 @@
 // Spendmark service worker: precaches the app shell and the vendored libraries so the
 // app opens offline. Bump CACHE whenever any file below changes so installed copies update.
-const CACHE = 'spendmark-v0.1.1';
+const CACHE = 'spendmark-v0.2.0';
 const SHELL = [
   './',
   'index.html',
@@ -13,6 +13,11 @@ const SHELL = [
   'src/seed.js',
   'src/money.js',
   'src/dates.js',
+  'src/emulator.js',
+  'src/expense-form.js',
+  'src/ui.js',
+  'src/views/entry.js',
+  'src/views/expenses.js',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -39,8 +44,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   // Only our own files. Firebase Auth and Firestore traffic goes straight to the network
   // (Firestore keeps its own offline cache in IndexedDB).
+  // The local emulators (dev-only emulator mode) are on other ports, so other origins, and are
+  // skipped here too; the /emulator/ check also covers an emulator proxied on this origin.
   if (url.origin !== location.origin) return;
   if (url.pathname.includes('/__/')) return; // Firebase auth helper paths
+  if (url.pathname.startsWith('/emulator/')) return; // Auth emulator pages
 
   // vendor/ paths carry a pinned version, so their content never changes: cache first.
   if (url.pathname.includes('/vendor/')) {

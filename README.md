@@ -6,10 +6,12 @@ Every expense is **private by default**. Sharing is per expense. **The household
 
 **App address (once set up):** `https://<your-username>.github.io/spendmark/`
 
-## What works so far (v0.1.0)
+## What works so far (v0.2.0)
 - Google sign-in.
 - First sign-in creates your household, with you as admin. Someone you invite joins your household when they sign in with the invited Google account. Anyone else who signs in gets their own, separate household.
-- Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings** (Add, Dashboard and Import are placeholders for now).
+- Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings** (Dashboard and Import are placeholders for now).
+- **Add** an expense: type the amount, tap a category, tap a subcategory, tap **Save**. Date defaults to today; note and merchant are optional. Pick **Income** or **Transfer** in the category chips to log those instead. **Shared with household** starts at your default (private).
+- **Recent** list under the form: your expenses plus anything shared with you. **Edit** opens it in the form; **Delete** removes it, with **Undo** for a few seconds. Works offline and syncs later.
 - Works offline after the first visit. Dark and light follow your phone.
 
 # Setup
@@ -78,11 +80,16 @@ No build step: the app is plain ES modules served as static files. Libraries are
 
 ```sh
 npm install
-npm test                 # unit tests (money, dates)
+npm test                 # unit tests (money, dates, entry form, emulator guard)
 npm run test:rules       # Firestore rules + household bootstrap, against the emulator
 python3 -m http.server 5173   # or: npx serve .   then open http://localhost:5173
 ```
 
+- **Try the UI without a Firebase project (emulator mode).** Dev only. In one terminal start the local emulators (JDK 21+, see below):
+  ```sh
+  PATH=/opt/homebrew/opt/openjdk/bin:$PATH npx firebase emulators:start --only auth,firestore --project demo-spendmark
+  ```
+  In another, serve the app (`python3 -m http.server 5173`) and open `http://localhost:5173/?emulator=1` (or `http://127.0.0.1:5173/?emulator=1`). Tap **Sign in with Google**: the Auth emulator shows a fake account picker; **Add new account** with any made-up email (no password, nothing real). Data lives only in the emulator and is gone when it stops. Emulator mode is on only for `localhost`/`127.0.0.1` with `?emulator=1`; on any other host the flag is ignored. To try two people at once, sign in as one on `localhost` and the other on `127.0.0.1` (separate sign-in state). There is no invite screen yet, so to put the second person in the first one's household create `households/<hid>/invites/<their email>` with fields `email`, `hid`, `invitedBy` (the admin's uid) before they sign in, e.g. through the emulator REST API with `Authorization: Bearer owner`.
 - `npm run test:rules` runs the Firestore emulator, which needs **JDK 21 or newer**. On macOS: `brew install openjdk`, then run it as `PATH=/opt/homebrew/opt/openjdk/bin:$PATH npm run test:rules`.
 - **Firebase SDK:** `vendor/firebase/<version>/` holds the browser builds of `firebase-app`, `firebase-auth` and `firebase-firestore`, copied from the pinned npm `firebase` package by `npm run vendor:firebase` (which points their internal import at the local copy). To upgrade, change the version in `package.json` (at least two weeks old), `npm install`, `npm run vendor:firebase`, then update the version in the import paths in `src/app.js` and `src/auth.js`, the list in `sw.js`, and bump `CACHE`.
 - **Icons:** placeholders drawn by `python3 scripts/make-icons.py` from the same shapes as `icons/icon.svg`.

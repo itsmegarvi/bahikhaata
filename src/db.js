@@ -185,23 +185,54 @@ export async function addExpense(hid, e, uid) {
   return ref.id;
 }
 
+const CLEARABLE_FIELDS = ['subcategoryId', 'merchant', 'note'];
+
+// A null value clears that field (Firestore deleteField()), so the edit form can remove a
+// note, merchant or subcategory. Only those optional fields can be cleared.
 /** @param {string} hid @param {string} id @param {Partial<ExpenseInput>} patch */
 export async function updateExpense(hid, id, patch) {
   requireDb();
-  await fs.updateDoc(docRef(hid, 'expenses', id), { ...pickDefined(patch, EXPENSE_FIELDS), updatedAt: Date.now() });
+  const data = pickDefined(patch, EXPENSE_FIELDS);
+  for (const [k, v] of Object.entries(data)) {
+    if (v !== null) continue;
+    if (!CLEARABLE_FIELDS.includes(k)) throw new Error(`${k} cannot be cleared`);
+    data[k] = fs.deleteField();
+  }
+  await fs.updateDoc(docRef(hid, 'expenses', id), { ...data, updatedAt: Date.now() });
 }
 
 // A manual expense is hard-deleted. An imported one keeps a tombstone (deleted: true plus
 // its refKey) so re-importing the same statement does not bring it back (spec 7.4).
-export async function deleteExpense(hid, id) {
+// A caller that already holds the row passes its `source` to skip the read. The write is then
+// queued synchronously, so an immediate restoreExpense (undo) is applied after it, in order.
+/** @param {string} hid @param {string} id @param {'manual'|'import'} [source] */
+export async function deleteExpense(hid, id, source) {
   requireDb();
   const ref = docRef(hid, 'expenses', id);
-  const snap = await fs.getDoc(ref);
-  if (snap.exists() && snap.data().source === 'import') {
+  if (source === undefined) {
+    const snap = await fs.getDoc(ref);
+    source = snap.exists() ? snap.data().source : 'manual';
+  }
+  if (source === 'import') {
     await fs.updateDoc(ref, { deleted: true, updatedAt: Date.now() });
   } else {
     await fs.deleteDoc(ref);
   }
+}
+
+// Undo for deleteExpense. `row` is the expense as a listener delivered it (with its id). A
+// manual row is written back under the same id with its original owner, source and createdAt
+// (the rules still require ownerUid == the caller); an imported row loses its tombstone.
+/** @param {string} hid @param {Expense} row */
+export async function restoreExpense(hid, row) {
+  requireDb();
+  const ref = docRef(hid, 'expenses', row.id);
+  if (row.source === 'import') {
+    await fs.updateDoc(ref, { deleted: fs.deleteField(), updatedAt: Date.now() });
+    return;
+  }
+  const data = pickDefined(row, [...EXPENSE_FIELDS, 'ownerUid', 'source', 'refKey', 'importId', 'createdAt']);
+  await fs.setDoc(ref, { ...data, updatedAt: Date.now() });
 }
 
 // One of the three query shapes the rules allow (rules are not filters):
@@ -220,6 +251,15 @@ export function listenExpenses(hid, scope, uid, cb, onError = (err) => console.e
   else if (scope === 'everyone') q = col;
   else throw new Error(`Unknown expense scope: ${scope}`);
   return onSnapshot(q, (snap) => cb(withIds(snap).filter((r) => !r.deleted)), onError);
+}
+
+/* ---------------- members ---------------- */
+
+// The signed-in member's own doc ({displayName, defaultVisibility, role}), or null when missing.
+// Returns the unsubscribe function.
+export function listenMember(hid, uid, cb, onError = (err) => console.error('listenMember', err)) {
+  requireDb();
+  return fs.onSnapshot(docRef(hid, 'members', uid), (snap) => cb(snap.exists() ? snap.data() : null), onError);
 }
 
 /* ---------------- categories and subcategories ---------------- */

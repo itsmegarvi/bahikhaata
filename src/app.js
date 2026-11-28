@@ -3,8 +3,11 @@ import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
 import { ensureHousehold, initDb, seedStarterCategories } from './db.js';
+import { emulatorSetup, isEmulatorMode } from './emulator.js';
+import { mountEntry } from './views/entry.js';
+import { mountExpenses } from './views/expenses.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
 
@@ -12,6 +15,9 @@ const $ = (sel) => document.querySelector(sel);
 
 // What the rest of the app reads. Later tasks import this.
 export const session = { user: null, hid: null, role: null };
+
+// Dev-only: localhost/127.0.0.1 with ?emulator=1 (src/emulator.js). Never on GitHub Pages.
+const emulator = isEmulatorMode(location) ? emulatorSetup(location) : null;
 
 /* ---------------- views and tabs ---------------- */
 
@@ -22,6 +28,7 @@ function showView(id) {
 
 function showTab(name) {
   if (!TABS.includes(name)) name = 'add';
+  if (name === 'add') addScreen?.focus();
   for (const s of document.querySelectorAll('[data-screen]')) {
     s.classList.toggle('hidden', s.dataset.screen !== name);
   }
@@ -73,6 +80,29 @@ function writeCachedHousehold(uid, value) {
   }
 }
 
+/* ---------------- Add screen ---------------- */
+
+let addScreen = null; // { focus, unmount } while signed in
+
+function mountAddScreen() {
+  let list = null;
+  const entry = mountEntry(session, { onCatalog: (c) => list?.setCatalog(c) });
+  list = mountExpenses(session, {
+    onEdit: (row) => entry.startEdit(row),
+    onRows: (rows) => entry.setRows(rows),
+    onDeleted: (id) => entry.forget(id),
+  });
+  return {
+    focus: () => entry.focus(),
+    unmount: () => { list.unmount(); entry.unmount(); },
+  };
+}
+
+function unmountAddScreen() {
+  addScreen?.unmount();
+  addScreen = null;
+}
+
 /* ---------------- signed-in flow ---------------- */
 
 function renderSettings() {
@@ -106,8 +136,10 @@ async function enterApp(user) {
   session.hid = household.hid;
   session.role = household.role;
   renderSettings();
-  showTab(location.hash.slice(1));
+  unmountAddScreen();
+  addScreen = mountAddScreen();
   showView('viewApp');
+  showTab(location.hash.slice(1)); // after showView, so the amount field can take focus
 }
 
 // Fields left undefined keep what they show, so a redirect sign-in error is not wiped by
@@ -136,8 +168,10 @@ function signInErrorText(e) {
 function start() {
   $('#version').textContent = VERSION;
   renderNetwork();
+  $('#emulatorBanner').classList.toggle('hidden', !emulator);
+  const config = emulator ? emulator.config : firebaseConfig;
 
-  if (!isConfigured(firebaseConfig)) {
+  if (!isConfigured(config)) {
     $('#signInBtn').disabled = true;
     showSignIn({
       note: 'Firebase isn\'t set up yet. Replace the placeholder values in <code>firebase-config.js</code> with your project\'s web config (see README.md).',
@@ -145,10 +179,12 @@ function start() {
     return;
   }
 
-  const app = initFirebase(firebaseConfig);
-  initDb(fs, fs.initializeFirestore(app, {
+  const app = initFirebase(config, { emulatorUrl: emulator?.authUrl });
+  const db = fs.initializeFirestore(app, {
     localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }),
-  }));
+  });
+  if (emulator) fs.connectFirestoreEmulator(db, emulator.firestoreHost, emulator.firestorePort);
+  initDb(fs, db);
 
   redirectResult().catch((e) => showSignIn({ error: signInErrorText(e) }));
 
@@ -170,6 +206,7 @@ function start() {
   $('#retryBtn').addEventListener('click', () => session.user && enterApp(session.user));
 
   onUser((user) => {
+    unmountAddScreen();
     session.user = user;
     session.hid = null;
     session.role = null;

@@ -49,10 +49,46 @@
 
     <section id="viewApp" class="view hidden">
       <p id="offlineBanner" class="banner hidden">You're offline. Changes sync when you're back online.</p>
+      <p id="emulatorBanner" class="banner warn hidden">Emulator mode: local test data only.</p>
 
       <section class="screen" data-screen="add" aria-labelledby="addTitle">
-        <h2 id="addTitle">Add</h2>
-        <div class="card placeholder"><p class="muted">Adding expenses arrives in the next update.</p></div>
+        <form id="entryForm" class="card entry" novalidate autocomplete="off">
+          <h2 id="addTitle"><span id="entryTitle">Add</span></h2>
+          <label class="amount-row" for="amount">
+            <span class="rupee" aria-hidden="true">₹</span>
+            <input id="amount" name="amount" inputmode="decimal" enterkeyhint="done" placeholder="0" aria-label="Amount in rupees" aria-describedby="amountError">
+          </label>
+          <p id="amountError" class="error field-error hidden" role="alert"></p>
+
+          <div id="catChips" class="chips wrap" role="group" aria-label="Category"></div>
+          <p id="catError" class="error field-error hidden" role="alert"></p>
+          <div id="subChips" class="chips wrap subs hidden" role="group" aria-label="Subcategory"></div>
+
+          <div class="fields">
+            <label>Date <input id="entryDate" name="date" type="date" required aria-describedby="dateError"></label>
+            <label>Note <input id="entryNote" name="note" maxlength="200" placeholder="Optional"></label>
+            <label>Merchant <input id="entryMerchant" name="merchant" maxlength="100" placeholder="Optional"></label>
+          </div>
+          <p id="dateError" class="error field-error hidden" role="alert"></p>
+
+          <label class="switch">
+            <input id="entryShared" name="shared" type="checkbox" role="switch">
+            <span class="track" aria-hidden="true"></span>
+            <span>Shared with household</span>
+          </label>
+
+          <div class="row gap actions">
+            <button id="saveBtn" class="btn primary grow" type="submit">Save</button>
+            <button id="cancelEditBtn" class="btn hidden" type="button">Cancel</button>
+          </div>
+        </form>
+
+        <section class="card" aria-labelledby="recentTitle">
+          <h3 id="recentTitle">Recent</h3>
+          <ul id="recentList" class="exp-list"></ul>
+          <p id="recentEmpty" class="muted">Nothing yet. Expenses you add show up here.</p>
+          <p id="recentMore" class="muted tiny hidden">Showing the latest 30.</p>
+        </section>
       </section>
 
       <section class="screen hidden" data-screen="dashboard" aria-labelledby="dashTitle">
@@ -96,6 +132,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span>
     </button>
   </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script type="module" src="src/app.js"></script>
 </body>

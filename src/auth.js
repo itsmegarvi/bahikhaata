@@ -4,6 +4,7 @@
 import { initializeApp } from '../vendor/firebase/13.3.0/firebase-app.js';
 import {
   GoogleAuthProvider,
+  connectAuthEmulator,
   getAuth,
   getRedirectResult,
   onAuthStateChanged,
@@ -29,9 +30,12 @@ export function isConfigured(config) {
 }
 
 // Initialise Firebase once. Returns the FirebaseApp (src/app.js hands it to Firestore).
-export function initFirebase(config) {
+// `emulatorUrl` (dev-only emulator mode, see src/emulator.js) points Auth at the local Auth
+// emulator, whose Google popup is a fake account picker that needs no real credentials.
+export function initFirebase(config, { emulatorUrl } = {}) {
   const app = initializeApp(config);
   auth = getAuth(app);
+  if (emulatorUrl) connectAuthEmulator(auth, emulatorUrl, { disableWarnings: true });
   return app;
 }
 
