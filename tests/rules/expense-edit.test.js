@@ -85,6 +85,24 @@ describe('restoreExpense (undo delete)', () => {
     assert.ok(!('id' in d));
   });
 
+  // M1 (final review): a tombstone of a shared row must not stay readable by the household.
+  test('deleting a shared imported row makes the tombstone private; undo makes it shared again', async () => {
+    await raw((db) => setDoc(doc(db, 'households', HID, 'expenses', 'imp2'), {
+      ...exp(), visibility: 'shared', merchant: 'Pharmacy', ownerUid: 'cy', source: 'import', refKey: 'k2', createdAt: 1, updatedAt: 1,
+    }));
+    as('cy');
+    const [row] = (await nextValue((cb, err) => listenExpenses(HID, 'mine', 'cy', cb, err))).filter((r) => r.id === 'imp2');
+    await deleteExpense(HID, 'imp2', row);
+    let d = await rawDoc('households', HID, 'expenses', 'imp2');
+    assert.equal(d.deleted, true);
+    assert.equal(d.visibility, 'private');
+    assert.equal(d.refKey, 'k2');
+    await restoreExpense(HID, row);
+    d = await rawDoc('households', HID, 'expenses', 'imp2');
+    assert.ok(!('deleted' in d));
+    assert.equal(d.visibility, 'shared');
+  });
+
   test('a tombstoned import is un-tombstoned and listed again', async () => {
     await raw((db) => setDoc(doc(db, 'households', HID, 'expenses', 'imp1'), {
       ...exp(), ownerUid: 'cy', source: 'import', refKey: 'k1', createdAt: 1, updatedAt: 1,

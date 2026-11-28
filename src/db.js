@@ -311,8 +311,8 @@ export async function updateExpense(hid, id, patch) {
 }
 
 // A row with a refKey (an imported row, or a manual entry merged with a statement row) keeps a
-// tombstone (deleted: true plus its refKey) so re-importing the same statement does not bring it
-// back (spec 7.4); any other expense is hard-deleted.
+// tombstone (deleted: true plus its refKey, made private) so re-importing the same statement does
+// not bring it back (spec 7.4); any other expense is hard-deleted.
 // A caller that already holds the row passes it (or 'import' / 'manual' when it knows the row has
 // a refKey / has none) to skip the read. The write is then queued synchronously, so an immediate
 // restoreExpense (undo) is applied after it, in order.
@@ -330,7 +330,8 @@ export async function deleteExpense(hid, id, known) {
     tombstone = snap.exists() && keepsTombstone(snap.data());
   }
   if (tombstone) {
-    await fs.updateDoc(ref, { deleted: true, updatedAt: Date.now() });
+    // Private, so a deleted shared row is no longer readable by other members (final review M1).
+    await fs.updateDoc(ref, { deleted: true, visibility: 'private', updatedAt: Date.now() });
   } else {
     await fs.deleteDoc(ref);
   }
@@ -345,7 +346,8 @@ export async function restoreExpense(hid, row) {
   requireDb();
   const ref = docRef(hid, 'expenses', row.id);
   if (keepsTombstone(row)) {
-    await fs.updateDoc(ref, { deleted: fs.deleteField(), updatedAt: Date.now() });
+    const visibility = row.visibility === 'shared' ? 'shared' : 'private'; // as it was before delete
+    await fs.updateDoc(ref, { deleted: fs.deleteField(), visibility, updatedAt: Date.now() });
     return;
   }
   const data = pickDefined(row, [...EXPENSE_FIELDS, 'ownerUid', 'source', 'refKey', 'importId', 'createdAt']);
