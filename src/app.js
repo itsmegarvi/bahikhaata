@@ -2,7 +2,7 @@
 import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
-import { ensureHousehold, initDb } from './db.js';
+import { ensureHousehold, initDb, seedStarterCategories } from './db.js';
 
 export const VERSION = '0.1.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
@@ -90,6 +90,8 @@ async function enterApp(user) {
   try {
     household = await ensureHousehold(user);
     writeCachedHousehold(user.uid, household);
+    // Idempotent (flag on the household doc); a failure here must not block sign-in.
+    if (household.role === 'admin') seedStarterCategories(household.hid).catch(() => {});
   } catch (e) {
     household = readCachedHousehold(user.uid);
     if (!household) {

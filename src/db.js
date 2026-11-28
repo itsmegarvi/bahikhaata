@@ -3,7 +3,29 @@
 // This module takes the Firestore functions as an argument (initDb) instead of importing
 // them, so the same code runs in the browser with the vendored SDK (src/app.js passes
 // vendor/firebase/<v>/firebase-firestore.js) and in Node emulator tests with the npm
-// `firebase/firestore` package (tests/rules/bootstrap.test.js).
+// `firebase/firestore` package (tests/rules/*.test.js).
+
+import { starterCategories } from './seed.js';
+
+/**
+ * @typedef {Object} ExpenseInput
+ * @property {'expense'|'income'|'transfer'} type
+ * @property {number} amountPaise integer paise, > 0
+ * @property {string} date YYYY-MM-DD
+ * @property {string} categoryId
+ * @property {string} [subcategoryId]
+ * @property {string} [merchant]
+ * @property {string} [note]
+ * @property {'private'|'shared'} visibility
+ *
+ * @typedef {ExpenseInput & {id: string, ownerUid: string, source: 'manual'|'import',
+ *   refKey?: string, importId?: string, deleted?: boolean,
+ *   createdAt: number, updatedAt: number}} Expense  createdAt/updatedAt are epoch ms
+ *
+ * @typedef {{id?: string, name: string, icon?: string, color?: string,
+ *   kind: 'expense'|'income'|'transfer', archived?: boolean}} Category
+ * @typedef {{id?: string, categoryId: string, name: string, archived?: boolean}} Subcategory
+ */
 
 let fs = null; // the Firestore modular API: { doc, getDoc, ... }
 let currentDb = null; // a Firestore instance
@@ -127,4 +149,134 @@ export async function ensureHousehold(user) {
     tx.set(pointerRef, { hid });
     return { hid, role: 'admin' };
   }).catch(recoverFromDeniedJoin);
+}
+
+/* ---------------- expenses ---------------- */
+
+const EXPENSE_FIELDS = ['type', 'amountPaise', 'date', 'categoryId', 'subcategoryId', 'merchant', 'note', 'visibility'];
+
+// Keep only whitelisted fields and drop undefined (Firestore rejects undefined values).
+// ownerUid, source, refKey, importId and createdAt are never taken from the caller.
+function pickDefined(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj[k] !== undefined) out[k] = obj[k];
+  return out;
+}
+
+const colRef = (hid, name) => fs.collection(currentDb, 'households', hid, name);
+const docRef = (hid, name, id) => fs.doc(currentDb, 'households', hid, name, id);
+const withIds = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+// `uid` is the signed-in user's uid (src/db.js has no access to auth state). It is stamped as
+// ownerUid and used to read members/{uid}.defaultVisibility when e.visibility is omitted.
+/** @param {string} hid @param {Partial<ExpenseInput>} e @param {string} uid @returns {Promise<string>} */
+export async function addExpense(hid, e, uid) {
+  requireDb();
+  if (!uid) throw new Error('addExpense needs the signed-in uid');
+  const data = pickDefined(e, EXPENSE_FIELDS);
+  if (!data.visibility) {
+    const m = await fs.getDoc(docRef(hid, 'members', uid));
+    data.visibility = m.exists() && m.data().defaultVisibility === 'shared' ? 'shared' : 'private';
+  }
+  const now = Date.now();
+  const ref = await fs.addDoc(colRef(hid, 'expenses'), {
+    ...data, ownerUid: uid, source: 'manual', createdAt: now, updatedAt: now,
+  });
+  return ref.id;
+}
+
+/** @param {string} hid @param {string} id @param {Partial<ExpenseInput>} patch */
+export async function updateExpense(hid, id, patch) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'expenses', id), { ...pickDefined(patch, EXPENSE_FIELDS), updatedAt: Date.now() });
+}
+
+// A manual expense is hard-deleted. An imported one keeps a tombstone (deleted: true plus
+// its refKey) so re-importing the same statement does not bring it back (spec 7.4).
+export async function deleteExpense(hid, id) {
+  requireDb();
+  const ref = docRef(hid, 'expenses', id);
+  const snap = await fs.getDoc(ref);
+  if (snap.exists() && snap.data().source === 'import') {
+    await fs.updateDoc(ref, { deleted: true, updatedAt: Date.now() });
+  } else {
+    await fs.deleteDoc(ref);
+  }
+}
+
+// One of the three query shapes the rules allow (rules are not filters):
+//   'mine' ownerUid == uid, 'shared' visibility == 'shared', 'everyone' unfiltered (admin only).
+// A denied query (e.g. 'everyone' as a non-admin) arrives through onError, not as a throw.
+// Tombstoned rows (deleted: true) are not delivered. Returns the unsubscribe function.
+/** @param {string} hid @param {'mine'|'shared'|'everyone'} scope @param {string} uid
+ *  @param {(rows: Expense[]) => void} cb @param {(err: Error) => void} [onError] */
+export function listenExpenses(hid, scope, uid, cb, onError = (err) => console.error('listenExpenses', err)) {
+  requireDb();
+  const { query, where, onSnapshot } = fs;
+  const col = colRef(hid, 'expenses');
+  let q;
+  if (scope === 'mine') q = query(col, where('ownerUid', '==', uid));
+  else if (scope === 'shared') q = query(col, where('visibility', '==', 'shared'));
+  else if (scope === 'everyone') q = col;
+  else throw new Error(`Unknown expense scope: ${scope}`);
+  return onSnapshot(q, (snap) => cb(withIds(snap).filter((r) => !r.deleted)), onError);
+}
+
+/* ---------------- categories and subcategories ---------------- */
+
+function listenCollection(hid, name, cb, onError) {
+  requireDb();
+  return fs.onSnapshot(colRef(hid, name), (snap) => cb(withIds(snap)), onError || ((err) => console.error(name, err)));
+}
+
+// Create (no id) or merge-update (id given). Returns the id. Rules need name, kind and
+// archived on the resulting doc, so new ones default to archived: false.
+async function saveInCollection(hid, name, item, fields) {
+  requireDb();
+  const { id, ...rest } = item;
+  const data = pickDefined(rest, fields);
+  if (id) {
+    await fs.setDoc(docRef(hid, name, id), data, { merge: true });
+    return id;
+  }
+  return (await fs.addDoc(colRef(hid, name), { archived: false, ...data })).id;
+}
+
+export const listenCategories = (hid, cb, onError) => listenCollection(hid, 'categories', cb, onError);
+export const saveCategory = (hid, cat) => saveInCollection(hid, 'categories', cat, ['name', 'icon', 'color', 'kind', 'archived']);
+export async function archiveCategory(hid, id) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'categories', id), { archived: true });
+}
+
+export const listenSubcategories = (hid, cb, onError) => listenCollection(hid, 'subcategories', cb, onError);
+export const saveSubcategory = (hid, sub) => saveInCollection(hid, 'subcategories', sub, ['categoryId', 'name', 'archived']);
+export async function archiveSubcategory(hid, id) {
+  requireDb();
+  await fs.updateDoc(docRef(hid, 'subcategories', id), { archived: true });
+}
+
+// Seed the starter categories once per household. Runs in a transaction that checks and sets
+// households/{hid}.categoriesSeeded, so two tabs or devices seed exactly once. It cannot sit
+// inside ensureHousehold's creating transaction: the categories rules check isMember() against
+// the state before the write, and the admin's members doc is created in that same commit.
+// Admin-only in practice (the household doc update rule). Resolves true when it seeded.
+export async function seedStarterCategories(hid) {
+  requireDb();
+  const db = currentDb;
+  const { runTransaction, doc, collection } = fs;
+  const hRef = doc(db, 'households', hid);
+  return runTransaction(db, async (tx) => {
+    const h = await tx.get(hRef);
+    if (!h.exists() || h.data().categoriesSeeded) return false;
+    for (const { category, subs } of starterCategories()) {
+      const cRef = doc(collection(db, 'households', hid, 'categories'));
+      tx.set(cRef, category);
+      for (const name of subs) {
+        tx.set(doc(collection(db, 'households', hid, 'subcategories')), { categoryId: cRef.id, name, archived: false });
+      }
+    }
+    tx.update(hRef, { categoriesSeeded: true });
+    return true;
+  });
 }
