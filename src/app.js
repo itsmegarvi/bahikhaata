@@ -3,8 +3,8 @@ import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
 import {
-  ensureHousehold, initDb, joinInvitedHousehold, listenCategories, listenExpenses, listMembers, listenSubcategories,
-  loadOwnExpenses, seedStarterCategories, startOwnHousehold,
+  ensureHousehold, householdFootprint, initDb, joinInvitedHousehold, listenCategories, listenExpenses,
+  listenSubcategories, seedStarterCategories, startOwnHousehold,
 } from './db.js';
 import { toCsv, toJson } from './export.js';
 import { todayLocal } from './dates.js';
@@ -270,24 +270,12 @@ function enterHousehold(user, { hid, role }) {
 
 const doSignOut = () => signOut().catch(() => {});
 
-// How much the user leaves behind in their current household, for the join card's warning.
-// A count that cannot be read (offline; members are readable by the admin only) is null.
-async function footprint(user, { hid, role }) {
-  const [ownExpenses, otherMembers] = await Promise.all([
-    loadOwnExpenses(hid, user.uid).then((rows) => rows.filter((r) => !r.deleted).length, () => null),
-    role === 'admin'
-      ? once((cb, err) => listMembers(hid, cb, err)).then((rows) => rows.filter((m) => m.uid !== user.uid).length, () => null)
-      : Promise.resolve(null),
-  ]);
-  return { ownExpenses, otherMembers };
-}
-
 function showJoinCard(user, household) {
   const { pendingInvite, removed } = household;
   renderJoinCard($('#joinRoot'), {
     email: pendingInvite.email,
     removed: Boolean(removed),
-    loadFootprint: removed ? null : () => footprint(user, household),
+    loadFootprint: removed ? null : () => householdFootprint(household.hid, user.uid),
   }, {
     onJoin: async () => enterHousehold(user, await joinInvitedHousehold(user, pendingInvite)),
     onNotNow: () => {

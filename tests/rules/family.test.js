@@ -9,8 +9,10 @@ import * as fs from 'firebase/firestore';
 import {
   initDb, ensureHousehold, addExpense, updateExpense, deleteExpense, listenExpenses,
   inviteMember, listInvites, revokeInvite, listMembers, removeMember, setDefaultVisibility,
-  joinInvitedHousehold, startOwnHousehold,
+  joinInvitedHousehold, startOwnHousehold, householdFootprint,
 } from '../../src/db.js';
+import { joinWarning } from '../../src/family.js';
+import { deleteApp, initializeApp } from 'firebase/app';
 
 const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc, writeBatch, setLogLevel } = fs;
 
@@ -441,5 +443,67 @@ describe('join card: signed in before being invited (R26)', () => {
     assert.deepEqual(await rawDoc('households', hid, 'members', 'fay'), { displayName: 'Fay', defaultVisibility: 'private', role: 'member' });
     assert.deepEqual(await rawDoc('users', 'fay'), { hid });
     assert.equal(await raw(async (db) => (await getDocs(collection(db, 'households', hid, 'invites'))).size), 0);
+  });
+});
+
+describe('join card warning: household footprint read from the server (R26 re-review)', () => {
+  // A modular client with a cache that survives its listeners (LRU garbage collection), like the
+  // app's persistent cache: a later listener on a synced query is first served from that cache.
+  const apps = [];
+  function warmClient(uid, email) {
+    const app = initializeApp({ projectId: 'demo-spendmark', apiKey: 'demo-key' }, `warm-${uid}-${apps.length}`);
+    apps.push(app);
+    const db = fs.initializeFirestore(app, { localCache: fs.memoryLocalCache({ garbageCollector: fs.memoryLruGarbageCollector() }) });
+    fs.connectFirestoreEmulator(db, '127.0.0.1', 8080, { mockUserToken: { sub: uid, user_id: uid, email, email_verified: true } });
+    return db;
+  }
+  after(async () => { for (const a of apps) await deleteApp(a); });
+
+  test('a member who joined after the admin last synced the members list is still counted, so Join warns', async () => {
+    // Fay runs her own household (admin, no expenses) and has the members list synced.
+    const { user: fay } = signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
+    const own = await ensureHousehold(fay);
+    const faydb = warmClient('fay', 'f@example.com');
+    initDb(fs, faydb);
+    assert.deepEqual(await nextRows((cb, err) => listMembers(own.hid, cb, err)).then((r) => r.map((m) => m.uid)), ['fay']);
+
+    // Hana joins Fay's household while Fay's app is not listening.
+    signInAs('fay', { email: 'f@example.com' });
+    await inviteMember(own.hid, 'h@example.com');
+    const { user: hana } = signInAs('hana', { email: 'h@example.com', displayName: 'Hana' });
+    assert.deepEqual(await ensureHousehold(hana), { hid: own.hid, role: 'member' });
+
+    // Fay's app computes the footprint with its warm cache.
+    initDb(fs, faydb);
+    const fp = await householdFootprint(own.hid, 'fay');
+    assert.deepEqual(fp, { ownExpenses: 0, otherMembers: 1 });
+    assert.match(joinWarning(fp), /Other people are in your current household/);
+  });
+
+  test('a footprint that cannot be read from the server is unknown, and Join warns', async () => {
+    const { user: fay } = signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
+    const own = await ensureHousehold(fay);
+    const faydb = warmClient('fay', 'f@example.com');
+    initDb(fs, faydb);
+    await nextRows((cb, err) => listMembers(own.hid, cb, err)); // warm cache: just Fay
+    await fs.disableNetwork(faydb);
+    const fp = await householdFootprint(own.hid, 'fay');
+    assert.deepEqual(fp, { ownExpenses: null, otherMembers: null });
+    assert.match(joinWarning(fp), /could not check your current household/);
+  });
+
+  test('a member (not the admin) cannot read the members list: unknown, so Join warns', async () => {
+    signInAs('bee', { email: 'b@example.com' });
+    const fp = await householdFootprint(hid, 'bee');
+    assert.deepEqual(fp, { ownExpenses: 2, otherMembers: null });
+    assert.match(joinWarning(fp), /could not check/);
+  });
+
+  test('the only member with no expenses: an empty footprint, no warning', async () => {
+    const { user: fay } = signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
+    const own = await ensureHousehold(fay);
+    const fp = await householdFootprint(own.hid, 'fay');
+    assert.deepEqual(fp, { ownExpenses: 0, otherMembers: 0 });
+    assert.equal(joinWarning(fp), null);
   });
 });

@@ -159,7 +159,9 @@ export async function ensureHousehold(user) {
     requireServer(member);
     // Stale pointer: the admin removed this member. Never create a household silently.
     // Any invite counts here, including a fresh one to the household they were removed from.
-    const [other] = await findInvites(db, user);
+    // On ANY lookup error report plain "removed" rather than throwing, so the app never falls
+    // back to the cached old household (the removed screen's "Try again" checks again).
+    const [other] = await findInvites(db, user).catch(() => []);
     return other
       ? { hid: null, role: null, removed: true, pendingInvite: { hid: other.hid, email: other.email } }
       : { hid: null, role: null, removed: true };
@@ -386,6 +388,42 @@ export function listMembers(hid, cb, onError = (err) => console.error('listMembe
 export async function removeMember(hid, uid) {
   requireDb();
   await fs.deleteDoc(docRef(hid, 'members', uid));
+}
+
+// Members of the household other than `uid`, counted from the SERVER (a cache-first read can miss
+// someone who joined while this device was not listening). null on ANY error: offline, denied
+// (only the admin can list members), anything else.
+export async function countOtherMembersFromServer(hid, uid) {
+  requireDb();
+  try {
+    const snap = await fs.getDocsFromServer(colRef(hid, 'members'));
+    return snap.docs.filter((d) => d.id !== uid).length;
+  } catch {
+    return null;
+  }
+}
+
+// The caller's own live (not tombstoned) expenses in the household, counted from the SERVER.
+// null on ANY error.
+export async function countOwnExpensesFromServer(hid, uid) {
+  requireDb();
+  try {
+    const snap = await fs.getDocsFromServer(fs.query(colRef(hid, 'expenses'), fs.where('ownerUid', '==', uid)));
+    return snap.docs.filter((d) => !d.data().deleted).length;
+  } catch {
+    return null;
+  }
+}
+
+// How much the user leaves behind in their current household, for the join card's warning:
+// {ownExpenses, otherMembers}, each a server count or null when it could not be read (and
+// joinWarning then warns).
+export async function householdFootprint(hid, uid) {
+  const [ownExpenses, otherMembers] = await Promise.all([
+    countOwnExpensesFromServer(hid, uid),
+    countOtherMembersFromServer(hid, uid),
+  ]);
+  return { ownExpenses, otherMembers };
 }
 
 // Pending invites ([{email, hid, invitedBy, createdAt}], oldest first). Invites are single-use:

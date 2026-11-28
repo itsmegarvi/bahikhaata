@@ -50,8 +50,19 @@ test('joinWarning: own expenses are counted plainly', () => {
     'Your 1 expense stays in your current household and will no longer be visible to you.');
 });
 
-test('joinWarning: other members or unknown counts still warn', () => {
-  assert.match(joinWarning({ ownExpenses: 0, otherMembers: 2 }), /leave your current household/);
-  assert.match(joinWarning({ ownExpenses: 2, otherMembers: null }), /Your 2 expenses stay.*leave your current household/s);
-  assert.match(joinWarning({ ownExpenses: null, otherMembers: 0 }), /Anything you logged in your current household stays there/);
+test('joinWarning: other members are named as their own variant', () => {
+  assert.equal(joinWarning({ ownExpenses: 0, otherMembers: 2 }),
+    'Other people are in your current household. If you join another household, you will leave them without an admin.');
+  assert.equal(joinWarning({ ownExpenses: 2, otherMembers: 1 }),
+    'Your 2 expenses stay in your current household and will no longer be visible to you. '
+    + 'Other people are in your current household. If you join another household, you will leave them without an admin.');
+});
+
+test('joinWarning: an unknown count (either one) gives the truthful unknown variant', () => {
+  const unknown = 'We could not check your current household. If it has other members or expenses, they will stay behind.';
+  assert.equal(joinWarning({ ownExpenses: null, otherMembers: null }), unknown);
+  assert.equal(joinWarning({ ownExpenses: null, otherMembers: 0 }), unknown);
+  assert.equal(joinWarning({ ownExpenses: 0, otherMembers: null }), unknown);
+  assert.equal(joinWarning({ ownExpenses: 2, otherMembers: null }),
+    `Your 2 expenses stay in your current household and will no longer be visible to you. ${unknown}`);
 });

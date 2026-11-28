@@ -35,15 +35,19 @@ export function checkInvite(input, { ownEmail, pending }) {
  * @returns {string|null}
  */
 export function joinWarning({ ownExpenses, otherMembers }) {
+  const known = (n) => typeof n === 'number' && Number.isFinite(n);
   if (ownExpenses === 0 && otherMembers === 0) return null;
   const parts = [];
-  if (ownExpenses === null) {
-    parts.push('Anything you logged in your current household stays there and will no longer be visible to you.');
-  } else if (ownExpenses > 0) {
+  if (known(ownExpenses) && ownExpenses > 0) {
     parts.push(ownExpenses === 1
       ? 'Your 1 expense stays in your current household and will no longer be visible to you.'
       : `Your ${ownExpenses} expenses stay in your current household and will no longer be visible to you.`);
   }
-  if (otherMembers !== 0) parts.push('You will also leave your current household and its members.');
+  if (known(otherMembers) && otherMembers > 0) {
+    parts.push('Other people are in your current household. If you join another household, you will leave them without an admin.');
+  }
+  if (!known(ownExpenses) || !known(otherMembers)) {
+    parts.push('We could not check your current household. If it has other members or expenses, they will stay behind.');
+  }
   return parts.join(' ');
 }
