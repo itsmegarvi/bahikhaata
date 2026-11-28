@@ -50,16 +50,53 @@ export function parseStatementItems(items, override) {
     const columns = cleanOverride(override);
     return { rows: parseFrom(lines, 0, overrideLayout(columns)).rows, headerFound: false, columns };
   }
-  // The first header candidate with at least one date row under it wins.
+  // Every header candidate is tried; candidates with the same layout (a header repeated on
+  // later pages) count as one, tried from its first occurrence. The winner is chosen by evidence.
+  /** @type {{header: Header, start: number}[]} */
+  const groups = [];
   for (let i = 0; i < lines.length; i++) {
     const header = headerAt(lines, i);
     if (!header) continue;
-    const start = i + header.consumed;
-    const layout = headerLayout(header, lines, start);
-    const { rows, minAnchor } = parseFrom(lines, start, layout);
-    if (rows.length) return { rows, headerFound: true, columns: derivedColumns(layout, minAnchor) };
+    if (!groups.some((g) => sameLayout(g.header, header))) groups.push({ header, start: i + header.consumed });
+    i += header.consumed - 1;
   }
-  return { rows: [], headerFound: false, columns: null };
+  const tried = groups.map((g) => {
+    const layout = headerLayout(g.header, lines, g.start);
+    return { layout, ...parseFrom(lines, g.start, layout) };
+  });
+  const best = pickByEvidence(tried.map((t) => ({ rows: t.rows, claims: t.rowLines })));
+  if (best < 0) return { rows: [], headerFound: false, columns: null };
+  const { rows, layout, minAnchor } = tried[best];
+  return { rows, headerFound: true, columns: derivedColumns(layout, minAnchor) };
+}
+
+/** Same recognised columns, each header label within 4 pt of the other's. */
+function sameLayout(a, b) {
+  const ka = Object.keys(a.cols).sort();
+  const kb = Object.keys(b.cols).sort();
+  return ka.join() === kb.join() && ka.every((id) => Math.abs(a.cells[a.cols[id]].x - b.cells[b.cols[id]].x) <= 4);
+}
+
+/** A row that looks like a transaction: a balance and exactly one of debit/credit. */
+const plausible = (r) => Boolean(r.balance) && Boolean(r.debit) !== Boolean(r.credit);
+
+/**
+ * Choose among header candidates (in document order) by the rows each yields. A candidate's
+ * rows that a LATER candidate also claims (the same lines, or matrix rows) are explained by
+ * that later table and do not count for it. Most counted rows wins, then most plausible
+ * counted rows, then the earliest. -1 when no candidate has a counted row.
+ * @param {{rows: RawRow[], claims: unknown[]}[]} cands
+ */
+function pickByEvidence(cands) {
+  let best = -1;
+  let bestScore = [0, 0];
+  cands.forEach((c, k) => {
+    const later = new Set(cands.slice(k + 1).flatMap((o) => o.claims));
+    const counted = c.rows.filter((_, n) => !later.has(c.claims[n]));
+    const score = [counted.length, counted.filter(plausible).length];
+    if (score[0] > bestScore[0] || (score[0] === bestScore[0] && score[1] > bestScore[1])) { best = k; bestScore = score; }
+  });
+  return bestScore[0] > 0 ? best : -1;
 }
 
 /**
@@ -74,32 +111,39 @@ export function parseMatrix(matrix) {
   if (!Array.isArray(matrix)) return none;
   const table = matrix.map((r) => (Array.isArray(r) ? Array.from(r, cleanText) : []));
   const colsOf = (r) => pickColumns(r.map((c) => (c ? labelId(c) : null)));
-  for (let h = 0; h < table.length; h++) {
-    const cols = colsOf(table[h]);
-    if (!isHeaderColumns(cols)) continue;
-    const rows = matrixRows(table.slice(h + 1), cols, colsOf);
-    if (rows.length) return { rows, headerFound: true };
-  }
-  return none;
+  const key = (cols) => JSON.stringify(Object.entries(cols).sort());
+  /** @type {{h: number, cols: Record<string, number>}[]} */
+  const groups = [];
+  table.forEach((r, h) => {
+    const cols = colsOf(r);
+    if (isHeaderColumns(cols) && !groups.some((g) => key(g.cols) === key(cols))) groups.push({ h, cols });
+  });
+  const tried = groups.map((g) => matrixRows(table, g.h + 1, g.cols, colsOf));
+  const best = pickByEvidence(tried.map((t) => ({ rows: t.rows, claims: t.rowIndex })));
+  return best < 0 ? none : { rows: tried[best].rows, headerFound: true };
 }
 
-function matrixRows(body, cols, colsOf) {
+function matrixRows(table, from, cols, colsOf) {
   const cell = (r, id) => (id in cols ? r[cols[id]] ?? '' : '');
   /** @type {RawRow[]} */
   const rows = [];
+  /** @type {number[]} */
+  const rowIndex = [];
   let cur = null;
-  for (const r of body) {
+  for (let n = from; n < table.length; n++) {
+    const r = table[n];
     if (r.every((c) => !c) || isHeaderColumns(colsOf(r))) continue;
     const date = cell(r, 'date');
     if (isDateText(date) || EXCEL_SERIAL.test(date)) {
       cur = { date, details: cell(r, 'details'), debit: cell(r, 'debit'), credit: cell(r, 'credit'),
         balance: cell(r, 'balance'), ref: cell(r, 'ref'), page: 1 };
       rows.push(cur);
+      rowIndex.push(n);
     } else if (cur && 'details' in cols && r.every((c, i) => !c || i === cols.details)) {
       cur.details = [cur.details, cell(r, 'details')].filter(Boolean).join(' ');
     }
   }
-  return rows;
+  return { rows, rowIndex };
 }
 
 // ---------------------------------------------------------------- lines
@@ -368,6 +412,8 @@ function parseFrom(lines, start, layout) {
 
   /** @type {RawRow[]} */
   const rows = [];
+  /** @type {Line[]} the line each row starts on */
+  const rowLines = [];
   /** @type {{row: RawRow, details: string[], ref: string[], page: number, y: number} | null} */
   let cur = null;
   let afterRepeatedHeader = false;
@@ -388,6 +434,7 @@ function parseFrom(lines, start, layout) {
       const row = { date: dateItem.text, details, debit: text(cells, 'debit'), credit: text(cells, 'credit'),
         balance: text(cells, 'balance'), ref, page: line.page };
       rows.push(row);
+      rowLines.push(line);
       cur = { row, details: details ? [details] : [], ref: ref ? [ref] : [], page: line.page, y: line.y };
       accept(cells);
     } else if (kind === 'cont' && cur) {
@@ -409,7 +456,7 @@ function parseFrom(lines, start, layout) {
     }
     if (kind !== 'frag') afterRepeatedHeader = false;
   });
-  return { rows, minAnchor };
+  return { rows, rowLines, minAnchor };
 }
 
 /**

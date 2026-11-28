@@ -558,3 +558,62 @@ test('review #5: footers one and two line pitches under the last row are not joi
   const res = parseStatementItems(probeLayout({ rows: PROBE_ROWS, extra: [{ x: 162, dy: 14, text: '**This is a computer generated statement**' }] }));
   assert.deepEqual(res.rows, probeExpected());
 });
+
+// ---------------------------------------------------------------- re-review: header chosen by evidence
+
+const SUMMARY_WORDS = [['Statement', 40], ['Date', 85], ['Opening', 150], ['Balance', 185], ['Total', 250], ['Debits', 275],
+  ['Total', 330], ['Credits', 355], ['Closing', 420], ['Balance', 455]];
+const summaryAbove = (base, values) => {
+  const py = base.find((i) => i.text === 'Date').y - 60;
+  return [
+    ...SUMMARY_WORDS.map(([text, x]) => ({ page: 1, x, y: py, text })),
+    ...values.map(([text, x]) => ({ page: 1, x, y: py + 12, text })),
+  ];
+};
+
+test('re-review #3: a summary whose values line has a date under "Date" does not beat the real header', async () => {
+  const rows = ROWS.slice(0, 2);
+  const { items: base } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows, preamble: true });
+  const realDateX = base.find((i) => i.text === 'Date').x;
+  for (const dateX of [85, 90, 100]) {
+    const values = [['28-11-2026', dateX], ['9,550.00', 150], ['2,450.00', 250], ['50,000.00', 330], ['50,000.00', 420]];
+    const res = parseStatementItems([...base, ...summaryAbove(base, values)]);
+    assert.equal(res.headerFound, true);
+    assert.deepEqual(res.rows, expected(rows), `summary date at x=${dateX}`);
+    assert.equal(res.columns.date, realDateX);
+  }
+  // one real row against one plausible-looking summary row: still the real table
+  const { items: one } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows: rows.slice(0, 1), preamble: true });
+  const values = [['28-11-2026', 85], ['9,550.00', 150], ['2,450.00', 250], ['50,000.00', 330], ['50,000.00', 420]];
+  assert.deepEqual(parseStatementItems([...one, ...summaryAbove(one, values)]).rows, expected(rows.slice(0, 1)));
+  // the earlier word-by-word probe (values date at x=40) and no summary at all are unchanged
+  assert.deepEqual(parseStatementItems([...base, ...summaryAbove(base, [['28-11-2026', 40], ['9,550.00', 150]])]).rows, expected(rows));
+  assert.deepEqual(parseStatementItems(base).rows, expected(rows));
+});
+
+test('re-review #3: real header repeated on later pages (page 2 longer than page 1) under a fake summary header', async () => {
+  const many = Array.from({ length: 80 }, (_, i) => ({
+    date: `${String(1 + (i % 28)).padStart(2, '0')}-11-2026`, details: `UPI/DR/${4100000 + i}/MERCHANT ${i}`,
+    debit: `${i + 1}.00`, balance: `${(100000 - i).toLocaleString('en-IN')}.00`, ref: `UPI${4100000 + i}`,
+  }));
+  const { items: base } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows: many, preamble: true, repeatHeader: true });
+  const perPage = (p) => base.filter((i) => i.page === p && /^\d\d-11-2026$/.test(i.text)).length;
+  assert.ok(perPage(2) > perPage(1), `page 2 (${perPage(2)}) holds more rows than page 1 (${perPage(1)})`);
+  const pages = many.map((_, i) => (i < perPage(1) ? 1 : i < perPage(1) + perPage(2) ? 2 : 3));
+  const values = [['28-11-2026', 85], ['9,550.00', 150], ['2,450.00', 250], ['50,000.00', 330], ['50,000.00', 420]];
+  for (const items of [base, [...base, ...summaryAbove(base, values)]]) {
+    const res = parseStatementItems(items);
+    assert.equal(res.rows.length, many.length);
+    assert.deepEqual(res.rows, expected(many, { pages }));
+  }
+});
+
+test('re-review #3: parseMatrix picks the real header over a summary row with dates above it', () => {
+  const summary = [['Date', 'Opening', 'Balance', 'Debit', 'Credit'], ['28-11-2026', '', '9,550.00', '2,450.00', '50,000.00']];
+  const real = [MATRIX_HEADER, ...ROWS.map(toMatrixRow)];
+  assert.deepEqual(parseMatrix([...summary, ...real]), { rows: expected(ROWS), headerFound: true });
+  // one real row against one summary row
+  assert.deepEqual(parseMatrix([...summary, MATRIX_HEADER, toMatrixRow(ROWS[0])]), { rows: expected(ROWS.slice(0, 1)), headerFound: true });
+  // a real header repeated further down still adds no rows
+  assert.deepEqual(parseMatrix([...summary, ...real, MATRIX_HEADER, toMatrixRow(ROWS[0])]), { rows: [...expected(ROWS), raw(ROWS[0])], headerFound: true });
+});
