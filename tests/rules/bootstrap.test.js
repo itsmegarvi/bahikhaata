@@ -176,3 +176,36 @@ describe('ensureHousehold: stale pointer', () => {
     assert.deepEqual(await rawDoc('users', 'bob'), { hid: res.hid });
   });
 });
+
+// Two devices (two Firestore clients for the same user) signing in at the same moment.
+async function concurrently(uid, opts) {
+  const { user } = signInAs(uid, opts);
+  const first = ensureHousehold(user);
+  signInAs(uid, opts);
+  const second = ensureHousehold(user);
+  return Promise.all([first, second]);
+}
+
+describe('ensureHousehold: concurrent first sign-in', () => {
+  test('two simultaneous calls create exactly one household and agree on it', async () => {
+    const [a, b] = await concurrently('alice');
+    assert.deepEqual(a, b);
+    assert.equal(a.role, 'admin');
+    assert.equal(await householdCount(), 1);
+    assert.deepEqual(await rawDoc('users', 'alice'), { hid: a.hid });
+  });
+
+  test('two simultaneous invite joins both succeed, join once and consume the invite', async () => {
+    const { user: alice } = signInAs('alice');
+    const { hid } = await ensureHousehold(alice);
+    await invite('alice', hid, 'bob@example.com');
+
+    const [a, b] = await concurrently('bob', { email: 'bob@example.com' });
+    assert.deepEqual(a, { hid, role: 'member' });
+    assert.deepEqual(b, { hid, role: 'member' });
+    assert.equal(await householdCount(), 1);
+    assert.equal((await rawDoc('households', hid, 'members', 'bob')).role, 'member');
+    assert.equal(await rawDoc('households', hid, 'invites', 'bob@example.com'), undefined);
+    assert.deepEqual(await rawDoc('users', 'bob'), { hid });
+  });
+});
