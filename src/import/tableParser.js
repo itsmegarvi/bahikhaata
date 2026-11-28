@@ -168,7 +168,7 @@ function sanitize(items) {
 }
 
 /** Group items into lines: same page, baseline within Y_TOL of the line's running mean. */
-function groupLines(items) {
+export function groupLines(items) {
   /** @type {(Line & {sum: number})[]} */
   const lines = [];
   for (const it of items) {
