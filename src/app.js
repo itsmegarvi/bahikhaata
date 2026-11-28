@@ -15,6 +15,8 @@ import { mountExpenses } from './views/expenses.js';
 import { mountImport } from './views/import.js';
 import { renderJoinCard, renderRemoved } from './views/join.js';
 import { mountSettings } from './views/settings.js';
+import { backgroundAction, backgroundErrorAction, setupErrorText } from './startup.js';
+import { toast } from './ui.js';
 
 export const VERSION = '0.5.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
@@ -221,32 +223,95 @@ function unmountSettings() {
 // next app start (ruling R26).
 let inviteDismissedFor = null;
 
+// Start-up (final review I6). A returning user with a cached household enters it at once, so
+// the amount field is usable without waiting for the network, and ensureHousehold runs in the
+// background (onBackground). Without a cache (first sign-in on this device, or after "removed")
+// the app waits for ensureHousehold as before.
 async function enterApp(user) {
+  const cached = readCachedHousehold(user.uid);
+  if (cached) {
+    enterHousehold(user, cached);
+    ensureHousehold(user).then(
+      (household) => onBackground(user, cached, household),
+      (err) => onBackgroundError(user, cached, err),
+    );
+    return;
+  }
   showView('viewLoading');
   let household;
   try {
     household = await ensureHousehold(user);
   } catch (e) {
-    household = readCachedHousehold(user.uid);
-    if (!household) {
-      $('#setupErrorText').textContent = navigator.onLine
-        ? `Something went wrong while setting up your household (${e.code || e.message}).`
-        : 'You are offline. Connect to the internet once to finish setting up.';
-      showView('viewSetupError');
-      return;
-    }
+    if (session.user?.uid !== user.uid) return;
+    // No cached household to fall back to (M11: offline wording only when offline).
+    $('#setupErrorText').textContent = setupErrorText(e, navigator.onLine);
+    showView('viewSetupError');
+    return;
   }
   if (session.user?.uid !== user.uid) return; // signed out or switched meanwhile
+  route(user, household);
+}
+
+// Show what ensureHousehold decided, when nothing is mounted yet.
+function route(user, household) {
   if (household.removed) clearCachedHousehold(user.uid); // never reopen the old household offline
   // A removed or brand-new user always sees their invites; a member can dismiss them for this run.
   if (household.pendingInvites?.length
     && (household.removed || household.newUser || inviteDismissedFor !== user.uid)) {
     showJoinCard(user, household);
-  } else if (household.removed) {
+  } else if (household.removed || household.newUser) {
     showRemoved(user);
   } else {
     enterHousehold(user, household);
   }
+}
+
+// The background ensureHousehold result, while the cached household is already showing.
+function onBackground(user, cached, household) {
+  // Signed out, switched user, or already moved on (joined, started own) meanwhile: ignore.
+  if (session.user?.uid !== user.uid || session.hid !== cached.hid) return;
+  const action = backgroundAction(cached, household, { dismissed: inviteDismissedFor === user.uid });
+  switch (action.kind) {
+    case 'join':
+      if (household.removed || household.newUser) {
+        closeHousehold(user);
+        route(user, household);
+      } else {
+        showJoinCard(user, household, { overApp: true });
+      }
+      break;
+    case 'removed':
+      closeHousehold(user);
+      route(user, { ...household, removed: true });
+      break;
+    case 'role':
+      enterHousehold(user, household);
+      break;
+    case 'moved':
+      // Joined another household on another device: open that one from the next start.
+      writeCachedHousehold(user.uid, { hid: household.hid, role: household.role });
+      toast('You are now in another household (joined on another device). Close and reopen Spendmark to switch to it.');
+      break;
+    default:
+      break; // same household: nothing to do
+  }
+}
+
+function onBackgroundError(user, cached, err) {
+  if (session.user?.uid !== user.uid || session.hid !== cached.hid) return;
+  const { notify } = backgroundErrorAction(err, navigator.onLine);
+  if (notify) toast(`Could not check your household (${err?.code || err?.message || 'error'}). Showing the data on this device.`);
+}
+
+// Unmount every household screen and forget the cached household (removed from it).
+function closeHousehold(user) {
+  clearCachedHousehold(user.uid);
+  unmountAddScreen();
+  unmountDashboard();
+  unmountImport();
+  unmountSettings();
+  session.hid = null;
+  session.role = null;
 }
 
 // Mount the app for a household the user is a member of.
@@ -272,7 +337,9 @@ function enterHousehold(user, { hid, role }) {
 
 const doSignOut = () => signOut().catch(() => {});
 
-function showJoinCard(user, household) {
+// overApp: the cached household is already mounted (background check found an invite). The
+// card is shown over it and "Not now" goes back to it as it was, keeping anything typed.
+function showJoinCard(user, household, { overApp = false } = {}) {
   const { pendingInvites, removed, newUser } = household;
   const current = Boolean(household.hid);
   renderJoinCard($('#joinRoot'), {
@@ -286,7 +353,10 @@ function showJoinCard(user, household) {
     onNotNow: () => {
       inviteDismissedFor = user.uid;
       if (removed) showRemoved(user);
-      else enterHousehold(user, household);
+      else if (overApp && session.hid === household.hid) {
+        showView('viewApp');
+        showTab(location.hash.slice(1));
+      } else enterHousehold(user, household);
     },
     onStartOwn: async () => enterHousehold(user, await startOwnHousehold(user)),
     onSignOut: doSignOut,

@@ -1,5 +1,7 @@
 // Spendmark service worker: precaches the app shell and the vendored libraries so the
-// app opens offline. Bump CACHE whenever any file below changes so installed copies update.
+// app opens offline and starts without waiting on the network. Bump CACHE (with VERSION in
+// src/app.js and package.json; tests/sw.test.js checks they agree) whenever any file below
+// changes so installed copies update.
 const CACHE = 'spendmark-v0.5.0';
 const SHELL = [
   './',
@@ -20,6 +22,7 @@ const SHELL = [
   'src/ui.js',
   'src/export.js',
   'src/family.js',
+  'src/startup.js',
   'src/views/dashboard.js',
   'src/views/entry.js',
   'src/views/expenses.js',
@@ -53,8 +56,18 @@ const SHELL = [
   'vendor/firebase/13.3.0/firebase-firestore.js',
 ];
 
+// Development hosts (the emulator mode only runs there) fetch app files network-first so edits
+// show without a CACHE bump.
+const DEV = ['localhost', '127.0.0.1', '[::1]'].includes(self.location.hostname);
+
+// cache: 'reload' skips the browser HTTP cache (GitHub Pages sends max-age=600), so a new CACHE
+// version is precached from the server as one consistent set, never with stale modules mixed in.
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(SHELL.map((path) => new Request(path, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -82,17 +95,33 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // App files: network first so updates show when online, cache when offline.
+  if (DEV) {
+    e.respondWith(fetchAndCache(e.request).catch(() => fromCache(e.request)));
+    return;
+  }
+
+  // App files: served at once from this version's precache (final review I6: a cold start never
+  // waits on a slow network). A release bumps CACHE (sw.js changes), the browser installs the new
+  // version in the background and the next start uses it. Anything not precached goes to the
+  // network and falls back to the cache.
   e.respondWith(
-    fetchAndCache(e.request).catch(() =>
-      caches.match(e.request, { ignoreSearch: true })
-        .then((hit) => hit || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())),
-    ),
+    fromCache(e.request, false).then((hit) => hit || fetchAndCache(e.request).catch(() => fromCache(e.request))),
   );
 });
 
+// The cached copy (query ignored, e.g. ?emulator=1); a page navigation falls back to index.html.
+// With orError false a miss resolves undefined instead of an error response.
+function fromCache(request, orError = true) {
+  return caches.match(request, { ignoreSearch: true }).then((hit) => {
+    if (hit) return hit;
+    if (request.mode === 'navigate') return caches.match('index.html').then((page) => page || (orError ? Response.error() : undefined));
+    return orError ? Response.error() : undefined;
+  });
+}
+
+// cache: 'no-cache' revalidates with the server instead of trusting the HTTP cache.
 function fetchAndCache(request) {
-  return fetch(request).then((res) => {
+  return fetch(request, { cache: 'no-cache' }).then((res) => {
     if (res.ok && res.type === 'basic') {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(request, copy));
