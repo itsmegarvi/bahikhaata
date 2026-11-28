@@ -21,6 +21,7 @@ const SHELL = [
   'src/charts.js',
   'src/ui.js',
   'src/export.js',
+  'src/download.js',
   'src/family.js',
   'src/startup.js',
   'src/categories.js',

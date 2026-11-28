@@ -7,6 +7,7 @@ import {
   listenSubcategories, seedStarterCategories, startOwnHousehold,
 } from './db.js';
 import { toCsv, toJson } from './export.js';
+import { download } from './download.js';
 import { todayLocal } from './dates.js';
 import { emulatorSetup, isEmulatorMode } from './emulator.js';
 import { mountDashboard } from './views/dashboard.js';
@@ -40,11 +41,11 @@ function showView(id) {
 
 function showTab(name) {
   if (!TABS.includes(name)) name = 'add';
-  if (name === 'add') addScreen?.focus();
   dashboard?.setActive(name === 'dashboard'); // its listeners run only while the tab shows
   for (const s of document.querySelectorAll('[data-screen]')) {
     s.classList.toggle('hidden', s.dataset.screen !== name);
   }
+  if (name === 'add') addScreen?.focus(); // after unhiding: a hidden field cannot take focus (M4)
   for (const b of document.querySelectorAll('[data-tab]')) {
     if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -158,17 +159,6 @@ function once(listen) {
     unsub = listen((rows) => finish(resolve, rows), (err) => finish(reject, err));
     if (done) unsub();
   });
-}
-
-function download(filename, mime, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: mime }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 // Always the caller's own expenses ('mine'), even for the admin.
