@@ -1,0 +1,153 @@
+rules_version = '2';
+
+// Spendmark security rules. Design spec section 6 "Security rules (intent)" and section 9.
+// Membership = households/{hid}/members/{uid} exists. The admin is households/{hid}.adminUid.
+// The admin can read everything in the household but never writes another member's data.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function householdPath(hid) {
+      return /databases/$(database)/documents/households/$(hid);
+    }
+
+    function isMember(hid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/households/$(hid)/members/$(uid()));
+    }
+
+    function isAdmin(hid) {
+      return signedIn()
+        && exists(householdPath(hid))
+        && get(householdPath(hid)).data.adminUid == uid();
+    }
+
+    // Admin check against the state after the current write or batch, so the admin can
+    // create the household doc and their own members doc in one atomic batch.
+    function isAdminAfter(hid) {
+      return signedIn()
+        && existsAfter(householdPath(hid))
+        && getAfter(householdPath(hid)).data.adminUid == uid();
+    }
+
+    function verifiedEmail() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function hasInvite(hid) {
+      return verifiedEmail()
+        && exists(/databases/$(database)/documents/households/$(hid)/invites/$(request.auth.token.email.lower()));
+    }
+
+    // Collection-group rule: a user finds their invite without knowing the household id,
+    // e.g. collectionGroup('invites').where('email', '==', <their lowercased email>).
+    match /{path=**}/invites/{email} {
+      allow read: if verifiedEmail()
+        && resource.data.email == request.auth.token.email.lower();
+    }
+
+    match /households/{hid} {
+      allow read: if signedIn() && (resource.data.adminUid == uid() || isMember(hid));
+      allow create: if signedIn() && request.resource.data.adminUid == uid();
+      allow update: if signedIn()
+        && resource.data.adminUid == uid()
+        && request.resource.data.adminUid == resource.data.adminUid;
+      allow delete: if signedIn() && resource.data.adminUid == uid();
+
+      match /invites/{email} {
+        allow read: if isAdmin(hid);
+        allow create: if isAdmin(hid)
+          && email == email.lower()
+          && request.resource.data.email == email
+          && request.resource.data.hid == hid
+          && request.resource.data.invitedBy == uid();
+        allow delete: if isAdmin(hid);
+        allow update: if false;
+      }
+
+      match /members/{memberUid} {
+        function validMember() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['displayName', 'defaultVisibility', 'role', 'rules'])
+            && d.displayName is string
+            && d.defaultVisibility in ['private', 'shared']
+            && (!('rules' in d) || d.rules is list);
+        }
+
+        allow read: if signedIn() && (memberUid == uid() || isAdmin(hid));
+        allow create: if signedIn()
+          && memberUid == uid()
+          && validMember()
+          && ((isAdminAfter(hid) && request.resource.data.role == 'admin')
+              || (hasInvite(hid) && request.resource.data.role == 'member'));
+        allow update: if signedIn()
+          && memberUid == uid()
+          && validMember()
+          && request.resource.data.role == resource.data.role;
+        // removeMember: the admin removes another member (never their own doc).
+        allow delete: if isAdmin(hid) && memberUid != uid();
+      }
+
+      match /categories/{id} {
+        allow read: if isMember(hid) || isAdmin(hid);
+        allow create, update: if isMember(hid)
+          && request.resource.data.name is string
+          && request.resource.data.kind in ['expense', 'income', 'transfer']
+          && request.resource.data.archived is bool;
+        allow delete: if false; // archive instead, so no expense points at a missing category
+      }
+
+      match /subcategories/{id} {
+        allow read: if isMember(hid) || isAdmin(hid);
+        allow create, update: if isMember(hid)
+          && request.resource.data.name is string
+          && request.resource.data.categoryId is string
+          && request.resource.data.archived is bool;
+        allow delete: if false;
+      }
+
+      match /expenses/{id} {
+        function validExpense() {
+          let d = request.resource.data;
+          return d.ownerUid == uid()
+            && d.type in ['expense', 'income', 'transfer']
+            && d.amountPaise is int
+            && d.amountPaise > 0
+            && d.date is string
+            && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && d.categoryId is string
+            && d.visibility in ['private', 'shared']
+            && d.source in ['manual', 'import'];
+        }
+
+        // Not a filter: queries must constrain ownerUid == me or visibility == 'shared'
+        // unless the caller is the admin.
+        allow read: if signedIn()
+          && (resource.data.ownerUid == uid()
+              || isAdmin(hid)
+              || (resource.data.visibility == 'shared' && isMember(hid)));
+        allow create: if isMember(hid) && validExpense();
+        allow update: if signedIn() && resource.data.ownerUid == uid() && validExpense();
+        allow delete: if signedIn() && resource.data.ownerUid == uid();
+      }
+
+      match /imports/{id} {
+        allow read: if signedIn() && (resource.data.ownerUid == uid() || isAdmin(hid));
+        allow create: if isMember(hid) && request.resource.data.ownerUid == uid();
+        allow update: if signedIn()
+          && resource.data.ownerUid == uid()
+          && request.resource.data.ownerUid == uid();
+        allow delete: if signedIn() && resource.data.ownerUid == uid();
+      }
+    }
+  }
+}
