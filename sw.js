@@ -1,6 +1,6 @@
 // Spendmark service worker: precaches the app shell and the vendored libraries so the
 // app opens offline. Bump CACHE whenever any file below changes so installed copies update.
-const CACHE = 'spendmark-v0.3.2';
+const CACHE = 'spendmark-v0.4.0';
 const SHELL = [
   './',
   'index.html',
@@ -22,7 +22,21 @@ const SHELL = [
   'src/views/dashboard.js',
   'src/views/entry.js',
   'src/views/expenses.js',
+  'src/views/import.js',
   'src/import/pdfItems.js',
+  'src/import/tableParser.js',
+  'src/import/headers.js',
+  'src/import/normalise.js',
+  'src/import/balance.js',
+  'src/import/merchant.js',
+  'src/import/rules.js',
+  'src/import/dedupe.js',
+  'src/import/match.js',
+  'src/import/diagnostic.js',
+  'src/import/types.js',
+  'src/import/session.js',
+  'src/import/sheet.js',
+  'src/import/commit.js',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -30,6 +44,7 @@ const SHELL = [
   'vendor/chartjs/4.5.1/chart.umd.min.js',
   'vendor/pdfjs/6.5.438/pdf.min.mjs',
   'vendor/pdfjs/6.5.438/pdf.worker.min.mjs',
+  'vendor/sheetjs/0.20.3/xlsx.mjs',
   'vendor/firebase/13.3.0/firebase-app.js',
   'vendor/firebase/13.3.0/firebase-auth.js',
   'vendor/firebase/13.3.0/firebase-firestore.js',

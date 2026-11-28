@@ -262,6 +262,90 @@ export function listenMember(hid, uid, cb, onError = (err) => console.error('lis
   return fs.onSnapshot(docRef(hid, 'members', uid), (snap) => cb(snap.exists() ? snap.data() : null), onError);
 }
 
+/* ---------------- statement import ---------------- */
+
+// The Firestore API and instance, for src/import/commit.js (batched import writes).
+export function firestoreHandle() {
+  requireDb();
+  return { fs, db: currentDb };
+}
+
+// All of the caller's own expenses, tombstones (deleted: true) included, read once. Only the
+// 'mine' query shape: the rules forbid reading other members' private rows.
+/** @param {string} hid @param {string} uid @returns {Promise<Expense[]>} */
+export async function loadOwnExpenses(hid, uid) {
+  requireDb();
+  const snap = await fs.getDocs(fs.query(colRef(hid, 'expenses'), fs.where('ownerUid', '==', uid)));
+  return withIds(snap);
+}
+
+// The refKeys planImport must treat as known (dedupe.js): the caller's imported and merged rows,
+// live or tombstoned. listenExpenses hides tombstones, so it cannot be used for this.
+/** @param {Expense[]} rows @returns {{refKey: string, deleted?: boolean}[]} */
+export const importKeysOf = (rows) => rows
+  .filter((r) => typeof r.refKey === 'string' && r.refKey)
+  .map((r) => (r.deleted ? { refKey: r.refKey, deleted: true } : { refKey: r.refKey }));
+
+/** @param {string} hid @param {string} uid @returns {Promise<{refKey: string, deleted?: boolean}[]>} */
+export async function loadImportKeys(hid, uid) {
+  return importKeysOf(await loadOwnExpenses(hid, uid));
+}
+
+// Merchant rules live in members/{uid}.rules (spec 6, 7.4), newest first: applyRules takes the
+// first match, so the latest decision for a merchant wins. One rule per match text (compared
+// case-insensitively); at most MAX_RULES, so the members doc stays far below Firestore's 1 MiB.
+export const MAX_RULES = 300;
+const MAX_MATCH = 80;
+const RULE_TYPES = ['expense', 'income', 'transfer'];
+
+/** @returns {import('./import/rules.js').Rule | null} */
+function cleanRule(r) {
+  if (!r || typeof r !== 'object') return null;
+  const match = typeof r.match === 'string' ? r.match.trim() : '';
+  if (!match || match.length > MAX_MATCH) return null;
+  if (typeof r.categoryId !== 'string' || !r.categoryId) return null;
+  const out = { match, categoryId: r.categoryId };
+  if (r.subcategoryId !== undefined && r.subcategoryId !== null) {
+    if (typeof r.subcategoryId !== 'string' || !r.subcategoryId) return null;
+    out.subcategoryId = r.subcategoryId;
+  }
+  if (r.type !== undefined && r.type !== null) {
+    if (!RULE_TYPES.includes(r.type)) return null;
+    out.type = r.type;
+  }
+  return out;
+}
+
+/** The member's rules ([] when there are none); malformed stored entries are dropped. */
+export async function loadRules(hid, uid) {
+  requireDb();
+  const snap = await fs.getDoc(docRef(hid, 'members', uid));
+  const list = snap.exists() ? snap.data().rules : null;
+  return Array.isArray(list) ? list.map(cleanRule).filter(Boolean) : [];
+}
+
+// Adds (or replaces, same match text) one rule at the front, in a transaction so two tabs never
+// drop each other's rules. Resolves with the new list. Needs the server (transactions do).
+/** @param {string} hid @param {string} uid @param {import('./import/rules.js').Rule} rule */
+export async function saveRule(hid, uid, rule) {
+  requireDb();
+  const clean = cleanRule(rule);
+  if (!clean) throw new Error('Invalid rule: it needs a match text (up to 80 characters) and a category');
+  const ref = docRef(hid, 'members', uid);
+  return fs.runTransaction(currentDb, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('No member profile to save the rule in');
+    const stored = snap.data().rules;
+    const key = clean.match.toLowerCase();
+    const rest = (Array.isArray(stored) ? stored.map(cleanRule).filter(Boolean) : [])
+      .filter((r) => r.match.toLowerCase() !== key);
+    if (rest.length >= MAX_RULES) throw new Error('Too many rules (' + MAX_RULES + '): remove some before adding more');
+    const rules = [clean, ...rest];
+    tx.update(ref, { rules });
+    return rules;
+  });
+}
+
 /* ---------------- categories and subcategories ---------------- */
 
 function listenCollection(hid, name, cb, onError) {

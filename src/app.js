@@ -9,8 +9,9 @@ import { emulatorSetup, isEmulatorMode } from './emulator.js';
 import { mountDashboard } from './views/dashboard.js';
 import { mountEntry } from './views/entry.js';
 import { mountExpenses } from './views/expenses.js';
+import { mountImport } from './views/import.js';
 
-export const VERSION = '0.3.2';
+export const VERSION = '0.4.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
 
@@ -116,6 +117,15 @@ function unmountDashboard() {
   dashboard = null;
 }
 
+/* ---------------- Import ---------------- */
+
+let importScreen = null; // { unmount } while signed in
+
+function unmountImport() {
+  importScreen?.unmount();
+  importScreen = null;
+}
+
 /* ---------------- Export ---------------- */
 
 // First snapshot of a listener, then unsubscribe.
@@ -213,6 +223,8 @@ async function enterApp(user) {
   addScreen = mountAddScreen();
   unmountDashboard();
   dashboard = mountDashboard(session);
+  unmountImport();
+  importScreen = mountImport(session);
   showView('viewApp');
   showTab(location.hash.slice(1)); // after showView, so the amount field can take focus
 }
@@ -283,6 +295,7 @@ function start() {
   onUser((user) => {
     unmountAddScreen();
     unmountDashboard();
+    unmountImport();
     session.user = user;
     session.hid = null;
     session.role = null;
