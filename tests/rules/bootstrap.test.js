@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import * as fs from 'firebase/firestore';
-import { initDb, ensureHousehold, startOwnHousehold } from '../../src/db.js';
+import { initDb, ensureHousehold, joinInvitedHousehold, startOwnHousehold } from '../../src/db.js';
 
 const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, setLogLevel } = fs;
 
@@ -34,12 +34,12 @@ async function raw(fn) {
 const rawDoc = (...path) => raw(async (db) => (await getDoc(doc(db, ...path))).data());
 const householdCount = () => raw(async (db) => (await getDocs(collection(db, 'households'))).size);
 
-async function invite(adminUid, hid, email) {
+async function invite(adminUid, hid, email, createdAt = 1) {
   const { db } = signInAs(adminUid);
   const id = email.toLowerCase();
-  await assertSucceeds(
-    setDoc(doc(db, 'households', hid, 'invites', id), { email: id, hid, invitedBy: adminUid, createdAt: 1 }),
-  );
+  await assertSucceeds(setDoc(doc(db, 'households', hid, 'invites', id), {
+    email: id, hid, invitedBy: adminUid, invitedByEmail: `${adminUid}@example.com`, createdAt,
+  }));
 }
 
 before(async () => {
@@ -98,14 +98,26 @@ describe('ensureHousehold: first sign-in', () => {
   });
 });
 
+// Edited by ruling R27 (final review I2): a brand-new invited user is never joined silently;
+// ensureHousehold returns the join card (newUser, every pending invite with the inviter's email)
+// and only joinInvitedHousehold joins.
 describe('ensureHousehold: invited user', () => {
-  test('joins the inviting household as member, the invite is consumed, the pointer is written', async () => {
+  test('gets the join card and nothing is written; Join joins as member, consumes the invite, writes the pointer', async () => {
     const { user: alice } = signInAs('alice');
     const { hid } = await ensureHousehold(alice);
     await invite('alice', hid, 'bob@example.com');
 
     const { user: bob } = signInAs('bob', { email: 'bob@example.com', displayName: 'Bob' });
-    assert.deepEqual(await ensureHousehold(bob), { hid, role: 'member' });
+    const card = await ensureHousehold(bob);
+    assert.deepEqual(card, {
+      hid: null, role: null, newUser: true,
+      pendingInvites: [{ hid, email: 'bob@example.com', invitedByEmail: 'alice@example.com' }],
+    });
+    assert.equal(await rawDoc('households', hid, 'members', 'bob'), undefined);
+    assert.equal(await rawDoc('users', 'bob'), undefined);
+    assert.equal(await householdCount(), 1);
+
+    assert.deepEqual(await joinInvitedHousehold(bob, card.pendingInvites[0]), { hid, role: 'member' });
 
     assert.deepEqual(await rawDoc('households', hid, 'members', 'bob'), {
       displayName: 'Bob',
@@ -126,7 +138,56 @@ describe('ensureHousehold: invited user', () => {
     await invite('alice', hid, 'bob@example.com');
 
     const { user: bob } = signInAs('bob', { email: 'Bob@Example.com' });
-    assert.deepEqual(await ensureHousehold(bob), { hid, role: 'member' });
+    const card = await ensureHousehold(bob);
+    assert.deepEqual(card.pendingInvites.map((i) => i.hid), [hid]);
+    assert.deepEqual(await joinInvitedHousehold(bob, card.pendingInvites[0]), { hid, role: 'member' });
+  });
+
+  test('several invites are all listed, oldest first; joining one consumes only that one', async () => {
+    const { user: alice } = signInAs('alice');
+    const a = await ensureHousehold(alice);
+    const { user: carol } = signInAs('carol');
+    const c = await ensureHousehold(carol);
+    await invite('carol', c.hid, 'bob@example.com', 5);
+    await invite('alice', a.hid, 'bob@example.com', 2);
+
+    const { user: bob } = signInAs('bob', { email: 'bob@example.com' });
+    const card = await ensureHousehold(bob);
+    assert.equal(card.newUser, true);
+    assert.deepEqual(card.pendingInvites, [
+      { hid: a.hid, email: 'bob@example.com', invitedByEmail: 'alice@example.com' },
+      { hid: c.hid, email: 'bob@example.com', invitedByEmail: 'carol@example.com' },
+    ]);
+    assert.deepEqual(await joinInvitedHousehold(bob, card.pendingInvites[1]), { hid: c.hid, role: 'member' });
+    assert.equal(await rawDoc('households', c.hid, 'invites', 'bob@example.com'), undefined);
+    assert.equal((await rawDoc('households', a.hid, 'invites', 'bob@example.com')).hid, a.hid);
+    assert.equal(await rawDoc('households', a.hid, 'members', 'bob'), undefined);
+  });
+
+  test('"Start my own household instead" creates their own household and leaves the invite pending', async () => {
+    const { user: alice } = signInAs('alice');
+    const { hid } = await ensureHousehold(alice);
+    await invite('alice', hid, 'bob@example.com');
+
+    const { user: bob } = signInAs('bob', { email: 'bob@example.com' });
+    assert.equal((await ensureHousehold(bob)).newUser, true);
+    const own = await startOwnHousehold(bob);
+    assert.notEqual(own.hid, hid);
+    assert.equal(own.role, 'admin');
+    assert.equal(await rawDoc('households', hid, 'members', 'bob'), undefined);
+    assert.equal((await rawDoc('households', hid, 'invites', 'bob@example.com')).hid, hid);
+    // Next start: their own household, with the invite still offered (join card, R26).
+    assert.deepEqual(await ensureHousehold(bob), {
+      ...own, pendingInvites: [{ hid, email: 'bob@example.com', invitedByEmail: 'alice@example.com' }],
+    });
+  });
+
+  test('an invite written before R27 (no invitedByEmail) shows an unknown inviter (null)', async () => {
+    const { user: alice } = signInAs('alice');
+    const { hid } = await ensureHousehold(alice);
+    await raw((db) => setDoc(doc(db, 'households', hid, 'invites', 'bob@example.com'), { email: 'bob@example.com', hid, invitedBy: 'alice', createdAt: 1 }));
+    const { user: bob } = signInAs('bob', { email: 'bob@example.com' });
+    assert.deepEqual((await ensureHousehold(bob)).pendingInvites, [{ hid, email: 'bob@example.com', invitedByEmail: null }]);
   });
 
   test('an unverified email does not join; the user gets their own household', async () => {
@@ -166,7 +227,8 @@ describe('ensureHousehold: stale pointer', () => {
     const { hid } = await ensureHousehold(alice);
     await invite('alice', hid, 'bob@example.com');
     const { user: bob } = signInAs('bob', { email: 'bob@example.com' });
-    await ensureHousehold(bob);
+    // Edited by R27: joining is explicit (joinInvitedHousehold), not a side effect of sign-in.
+    await joinInvitedHousehold(bob, (await ensureHousehold(bob)).pendingInvites[0]);
 
     const { db: adminDb } = signInAs('alice');
     await assertSucceeds(deleteDoc(doc(adminDb, 'households', hid, 'members', 'bob')));
@@ -200,12 +262,22 @@ describe('ensureHousehold: concurrent first sign-in', () => {
     assert.deepEqual(await rawDoc('users', 'alice'), { hid: a.hid });
   });
 
-  test('two simultaneous invite joins both succeed, join once and consume the invite', async () => {
+  // Edited by R27: an invited brand-new user is not joined by sign-in, so two devices signing in
+  // at once both get the same join card and write nothing; two Joins at once then join once.
+  test('two simultaneous sign-ins of an invited user both get the join card; two Joins join once and consume the invite', async () => {
     const { user: alice } = signInAs('alice');
     const { hid } = await ensureHousehold(alice);
     await invite('alice', hid, 'bob@example.com');
 
-    const [a, b] = await concurrently('bob', { email: 'bob@example.com' });
+    const [ca, cb] = await concurrently('bob', { email: 'bob@example.com' });
+    assert.deepEqual(ca, cb);
+    assert.equal(ca.newUser, true);
+    assert.equal(await rawDoc('users', 'bob'), undefined);
+    const { user: bob } = signInAs('bob', { email: 'bob@example.com' });
+    const first = joinInvitedHousehold(bob, ca.pendingInvites[0]);
+    signInAs('bob', { email: 'bob@example.com' });
+    const second = joinInvitedHousehold(bob, ca.pendingInvites[0]);
+    const [a, b] = await Promise.all([first, second]);
     assert.deepEqual(a, { hid, role: 'member' });
     assert.deepEqual(b, { hid, role: 'member' });
     assert.equal(await householdCount(), 1);

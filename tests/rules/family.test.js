@@ -47,6 +47,14 @@ const rowsAs = async (uid, scope, hid) => {
 };
 const notes = (rows) => rows.map((r) => r.note).sort();
 const exp = (o = {}) => ({ type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'c1', ...o });
+const ADMIN_EMAIL = 'admin@example.com';
+// R27: an invited brand-new user is never joined by sign-in; they get the join card (newUser)
+// and join by tapping Join (joinInvitedHousehold) on the first listed invite.
+async function joinViaCard(user) {
+  const card = await ensureHousehold(user);
+  assert.equal(card.newUser, true);
+  return joinInvitedHousehold(user, card.pendingInvites[0]);
+}
 
 before(async () => {
   setLogLevel('silent');
@@ -69,22 +77,24 @@ beforeEach(async () => {
   ({ hid } = await ensureHousehold(admin));
   ids.adminPrivate = await addExpense(hid, exp({ note: 'admin private', visibility: 'private' }), 'admin');
   ids.adminShared = await addExpense(hid, exp({ note: 'admin shared', visibility: 'shared' }), 'admin');
-  assert.deepEqual(await inviteMember(hid, 'b@example.com'), { status: 'invited', email: 'b@example.com' });
+  assert.deepEqual(await inviteMember(hid, 'b@example.com', ADMIN_EMAIL), { status: 'invited', email: 'b@example.com' });
 
   const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
-  const joined = await ensureHousehold(b);
+  const joined = await joinViaCard(b); // edited by R27: joining is explicit
   assert.deepEqual(joined, { hid, role: 'member' });
   ids.bPrivate = await addExpense(hid, exp({ note: 'b private', visibility: 'private' }), 'bee');
   ids.bShared = await addExpense(hid, exp({ note: 'b shared', visibility: 'shared' }), 'bee');
 });
 
 describe('invites', () => {
-  test('inviteMember writes exactly {email, hid, invitedBy, createdAt}; joining consumed the invite', async () => {
+  // Edited by R27: the invite also stores the inviting admin's verified email.
+  test('inviteMember writes exactly {email, hid, invitedBy, invitedByEmail, createdAt}; joining consumed the invite', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'c@example.com');
+    await inviteMember(hid, 'c@example.com', 'Admin@Example.com');
     const inv = await rawDoc('households', hid, 'invites', 'c@example.com');
-    assert.deepEqual(Object.keys(inv).sort(), ['createdAt', 'email', 'hid', 'invitedBy']);
+    assert.deepEqual(Object.keys(inv).sort(), ['createdAt', 'email', 'hid', 'invitedBy', 'invitedByEmail']);
     assert.equal(inv.invitedBy, 'admin');
+    assert.equal(inv.invitedByEmail, 'admin@example.com');
     assert.equal(inv.hid, hid);
     assert.equal(await rawDoc('households', hid, 'invites', 'b@example.com'), undefined); // single-use
     assert.deepEqual(await rawDoc('households', hid, 'members', 'bee'), {
@@ -94,23 +104,23 @@ describe('invites', () => {
 
   test('inviting an email with a pending invite reports already-invited and writes nothing new', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'c@example.com');
+    await inviteMember(hid, 'c@example.com', ADMIN_EMAIL);
     const before = await rawDoc('households', hid, 'invites', 'c@example.com');
-    assert.deepEqual(await inviteMember(hid, 'C@Example.com'), { status: 'already-invited', email: 'c@example.com' });
+    assert.deepEqual(await inviteMember(hid, 'C@Example.com', ADMIN_EMAIL), { status: 'already-invited', email: 'c@example.com' });
     assert.deepEqual(await rawDoc('households', hid, 'invites', 'c@example.com'), before);
   });
 
   test('a member cannot invite (denied); the admin can (allowed)', async () => {
     signInAs('bee', { email: 'b@example.com' });
-    await assertFails(inviteMember(hid, 'x@example.com'));
+    await assertFails(inviteMember(hid, 'x@example.com', 'b@example.com'));
     signInAs('admin');
-    await assertSucceeds(inviteMember(hid, 'x@example.com'));
+    await assertSucceeds(inviteMember(hid, 'x@example.com', ADMIN_EMAIL));
   });
 
   test('listInvites: the admin sees pending invites (allowed); a member cannot list them (denied)', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'c@example.com');
-    await inviteMember(hid, 'd@example.com');
+    await inviteMember(hid, 'c@example.com', ADMIN_EMAIL);
+    await inviteMember(hid, 'd@example.com', ADMIN_EMAIL);
     const pending = await nextRows((cb, err) => listInvites(hid, cb, err));
     assert.deepEqual(pending.map((i) => i.email).sort(), ['c@example.com', 'd@example.com']);
     signInAs('bee', { email: 'b@example.com' });
@@ -119,16 +129,16 @@ describe('invites', () => {
 
   test('an invite typed in mixed case is stored lowercased, and a mixed-case account joins with it', async () => {
     signInAs('admin');
-    await inviteMember(hid, ' Dee@Example.COM ');
+    await inviteMember(hid, ' Dee@Example.COM ', ADMIN_EMAIL);
     assert.ok(await rawDoc('households', hid, 'invites', 'dee@example.com'));
     const { user: d } = signInAs('dee', { email: 'DEE@example.com' });
-    assert.deepEqual(await ensureHousehold(d), { hid, role: 'member' });
+    assert.deepEqual(await joinViaCard(d), { hid, role: 'member' });
   });
 
   test('revokeInvite stops a pending invite from being used; an unrevoked one still works', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'd@example.com');
-    await inviteMember(hid, 'e@example.com');
+    await inviteMember(hid, 'd@example.com', ADMIN_EMAIL);
+    await inviteMember(hid, 'e@example.com', ADMIN_EMAIL);
     await revokeInvite(hid, 'D@example.com');
     assert.deepEqual((await nextRows((cb, err) => listInvites(hid, cb, err))).map((i) => i.email), ['e@example.com']);
 
@@ -139,12 +149,12 @@ describe('invites', () => {
     await assertFails(getDoc(doc(signInAs('dee', { email: 'd@example.com' }).db, 'households', hid)));
 
     const { user: e } = signInAs('eve', { email: 'e@example.com' });
-    assert.deepEqual(await ensureHousehold(e), { hid, role: 'member' });
+    assert.deepEqual(await joinViaCard(e), { hid, role: 'member' });
   });
 
   test('a member cannot revoke an invite (denied); the admin can (allowed)', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'd@example.com');
+    await inviteMember(hid, 'd@example.com', ADMIN_EMAIL);
     signInAs('bee', { email: 'b@example.com' });
     await assertFails(revokeInvite(hid, 'd@example.com'));
     signInAs('admin');
@@ -153,7 +163,7 @@ describe('invites', () => {
 
   test('an unverified email cannot join even with an invite; once verified it can', async () => {
     signInAs('admin');
-    await inviteMember(hid, 'u@example.com');
+    await inviteMember(hid, 'u@example.com', ADMIN_EMAIL);
 
     // The real path skips the invite and gives them their own household.
     const { user: u, db: udb } = signInAs('unv', { email: 'u@example.com', emailVerified: false });
@@ -168,7 +178,7 @@ describe('invites', () => {
 
     // The same invite works for a verified account that has not signed in before.
     const { user: v } = signInAs('ver', { email: 'u@example.com', emailVerified: true });
-    assert.deepEqual(await ensureHousehold(v), { hid, role: 'member' });
+    assert.deepEqual(await joinViaCard(v), { hid, role: 'member' });
   });
 });
 
@@ -299,11 +309,11 @@ describe('removeMember', () => {
 
     // Allowed: after a fresh invite, B is offered the join card and joins.
     signInAs('admin');
-    await inviteMember(hid, 'b@example.com');
+    await inviteMember(hid, 'b@example.com', ADMIN_EMAIL);
     const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
     const res = await ensureHousehold(b);
-    assert.deepEqual(res, { hid: null, role: null, removed: true, pendingInvite: { hid, email: 'b@example.com' } });
-    assert.deepEqual(await joinInvitedHousehold(b, res.pendingInvite), { hid, role: 'member' });
+    assert.deepEqual(res, { hid: null, role: null, removed: true, pendingInvites: [{ hid, email: 'b@example.com', invitedByEmail: ADMIN_EMAIL }] });
+    assert.deepEqual(await joinInvitedHousehold(b, res.pendingInvites[0]), { hid, role: 'member' });
     assert.equal((await rowsAs('bee', 'shared', hid)).length, 2);
   });
 
@@ -338,9 +348,9 @@ describe('removeMember', () => {
     assert.deepEqual(await rawDoc('users', 'bee'), { hid }); // pointer untouched
 
     signInAs('admin');
-    await inviteMember(hid, 'b@example.com');
+    await inviteMember(hid, 'b@example.com', ADMIN_EMAIL);
     const again = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
-    assert.deepEqual(await ensureHousehold(again.user), { hid: null, role: null, removed: true, pendingInvite: { hid, email: 'b@example.com' } });
+    assert.deepEqual(await ensureHousehold(again.user), { hid: null, role: null, removed: true, pendingInvites: [{ hid, email: 'b@example.com', invitedByEmail: ADMIN_EMAIL }] });
     assert.ok(await rawDoc('households', hid, 'invites', 'b@example.com')); // not consumed until Join
   });
 
@@ -368,7 +378,7 @@ describe('join card: signed in before being invited (R26)', () => {
     assert.equal(own.role, 'admin');
     const soloId = await addExpense(own.hid, exp({ note: 'fay solo private', visibility: 'private' }), 'fay');
     signInAs('admin');
-    await inviteMember(hid, 'F@example.com');
+    await inviteMember(hid, 'F@example.com', ADMIN_EMAIL);
     return { fay, own, soloId };
   }
 
@@ -377,12 +387,12 @@ describe('join card: signed in before being invited (R26)', () => {
 
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
     const res = await ensureHousehold(fay);
-    assert.deepEqual(res, { hid: own.hid, role: 'admin', pendingInvite: { hid, email: 'f@example.com' } });
+    assert.deepEqual(res, { hid: own.hid, role: 'admin', pendingInvites: [{ hid, email: 'f@example.com', invitedByEmail: ADMIN_EMAIL }] });
     assert.deepEqual(await rawDoc('users', 'fay'), { hid: own.hid }); // not switched
     await assertFails(getDoc(doc(signInAs('fay', { email: 'f@example.com' }).db, 'households', hid, 'expenses', ids.adminShared)));
 
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
-    assert.deepEqual(await joinInvitedHousehold(fay, res.pendingInvite), { hid, role: 'member' });
+    assert.deepEqual(await joinInvitedHousehold(fay, res.pendingInvites[0]), { hid, role: 'member' });
     assert.deepEqual(await rawDoc('users', 'fay'), { hid });
     assert.deepEqual(await rawDoc('households', hid, 'members', 'fay'), { displayName: 'Fay', defaultVisibility: 'private', role: 'member' });
     assert.equal(await rawDoc('households', hid, 'invites', 'f@example.com'), undefined); // consumed
@@ -413,7 +423,7 @@ describe('join card: signed in before being invited (R26)', () => {
     const { user: un } = signInAs('una', { email: 'u@example.com', emailVerified: false });
     const own = await ensureHousehold(un);
     signInAs('admin');
-    await inviteMember(hid, 'u@example.com');
+    await inviteMember(hid, 'u@example.com', ADMIN_EMAIL);
     signInAs('una', { email: 'u@example.com', emailVerified: false });
     assert.deepEqual(await ensureHousehold(un), own);
     signInAs('una', { email: 'u@example.com', emailVerified: false });
@@ -421,12 +431,12 @@ describe('join card: signed in before being invited (R26)', () => {
     assert.ok(await rawDoc('households', hid, 'invites', 'u@example.com'));
 
     const { user: ver } = signInAs('una', { email: 'u@example.com', emailVerified: true });
-    assert.deepEqual(await ensureHousehold(ver), { ...own, pendingInvite: { hid, email: 'u@example.com' } });
+    assert.deepEqual(await ensureHousehold(ver), { ...own, pendingInvites: [{ hid, email: 'u@example.com', invitedByEmail: ADMIN_EMAIL }] });
   });
 
   test("an invite for the user's current household is ignored", async () => {
     signInAs('admin');
-    await inviteMember(hid, 'b@example.com'); // B is already a member here
+    await inviteMember(hid, 'b@example.com', ADMIN_EMAIL); // B is already a member here
     const { user: b } = signInAs('bee', { email: 'b@example.com', displayName: 'Bee' });
     assert.deepEqual(await ensureHousehold(b), { hid, role: 'member' });
   });
@@ -435,15 +445,15 @@ describe('join card: signed in before being invited (R26)', () => {
     const { fay, own } = await soloThenInvited();
     // Fay (admin of her own household) has an invite to her own household too.
     signInAs('fay', { email: 'f@example.com' });
-    await inviteMember(own.hid, 'f@example.com');
+    await inviteMember(own.hid, 'f@example.com', 'f@example.com');
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
-    assert.deepEqual(await ensureHousehold(fay), { ...own, pendingInvite: { hid, email: 'f@example.com' } });
+    assert.deepEqual(await ensureHousehold(fay), { ...own, pendingInvites: [{ hid, email: 'f@example.com', invitedByEmail: ADMIN_EMAIL }] });
   });
 
   test('joinInvitedHousehold fails clearly when the invite was revoked, and changes nothing', async () => {
     const { fay, own } = await soloThenInvited();
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
-    const { pendingInvite } = await ensureHousehold(fay);
+    const { pendingInvites: [pendingInvite] } = await ensureHousehold(fay);
     signInAs('admin');
     await revokeInvite(hid, 'f@example.com');
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
@@ -455,7 +465,7 @@ describe('join card: signed in before being invited (R26)', () => {
   test('two tabs tapping Join at once leave one membership and consume the invite once', async () => {
     const { fay } = await soloThenInvited();
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
-    const { pendingInvite } = await ensureHousehold(fay);
+    const { pendingInvites: [pendingInvite] } = await ensureHousehold(fay);
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
     const first = joinInvitedHousehold(fay, pendingInvite);
     signInAs('fay', { email: 'f@example.com', displayName: 'Fay' });
@@ -490,9 +500,9 @@ describe('join card warning: household footprint read from the server (R26 re-re
 
     // Hana joins Fay's household while Fay's app is not listening.
     signInAs('fay', { email: 'f@example.com' });
-    await inviteMember(own.hid, 'h@example.com');
+    await inviteMember(own.hid, 'h@example.com', 'f@example.com');
     const { user: hana } = signInAs('hana', { email: 'h@example.com', displayName: 'Hana' });
-    assert.deepEqual(await ensureHousehold(hana), { hid: own.hid, role: 'member' });
+    assert.deepEqual(await joinViaCard(hana), { hid: own.hid, role: 'member' });
 
     // Fay's app computes the footprint with its warm cache.
     initDb(fs, faydb);

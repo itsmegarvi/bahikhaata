@@ -328,7 +328,9 @@ describe('joining: members/{uid} create', () => {
     await assertFails(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
     await assertFails(getDoc(hh(bDb(), 'expenses', 'adminShared')));
     await assertSucceeds(
-      setDoc(hh(adminDb(), 'invites', B_EMAIL), { email: B_EMAIL, hid: HID, invitedBy: ADMIN, createdAt: 2 }),
+      setDoc(hh(adminDb(), 'invites', B_EMAIL), {
+        email: B_EMAIL, hid: HID, invitedBy: ADMIN, invitedByEmail: 'admin@example.com', createdAt: 2,
+      }),
     );
     await assertSucceeds(join(bDb(), B, member('B', 'member')));
     await assertSucceeds(getDoc(hh(bDb(), 'expenses', 'adminShared')));
@@ -379,7 +381,8 @@ describe('members/{uid} read, update, delete', () => {
 describe('invites', () => {
   beforeEach(() => seed({ withMemberB: false }));
 
-  const invite = (email, invitedBy = ADMIN) => ({ email, hid: HID, invitedBy, createdAt: 1 });
+  const invite = (email, invitedBy = ADMIN, invitedByEmail = `${invitedBy}@example.com`) =>
+    ({ email, hid: HID, invitedBy, invitedByEmail, createdAt: 1 });
 
   test('admin creates and deletes invites; member and outsider cannot', async () => {
     await testEnv.withSecurityRulesDisabled((ctx) =>
@@ -398,6 +401,20 @@ describe('invites', () => {
     await assertFails(
       setDoc(hh(adminDb(), 'invites', 'd@example.com'), { ...invite('d@example.com'), hid: 'other' }),
     );
+  });
+
+  // R27: the invite names the inviting admin by their verified token email (lowercased).
+  test("invitedByEmail must be the admin's own verified email: allowed when it matches; denied when missing, someone else's, or unverified", async () => {
+    await assertSucceeds(setDoc(hh(adminDb(), 'invites', 'd@example.com'), invite('d@example.com')));
+    const { invitedByEmail: _drop, ...noInviter } = invite('e@example.com');
+    await assertFails(setDoc(hh(adminDb(), 'invites', 'e@example.com'), noInviter));
+    await assertFails(setDoc(hh(adminDb(), 'invites', 'e@example.com'), invite('e@example.com', ADMIN, 'mum@example.com')));
+    await assertFails(setDoc(hh(adminDb(), 'invites', 'e@example.com'), invite('e@example.com', ADMIN, 'ADMIN@example.com')));
+    const unverified = testEnv.authenticatedContext(ADMIN, { email: 'admin@example.com', email_verified: false }).firestore();
+    await assertFails(setDoc(hh(unverified, 'invites', 'e@example.com'), invite('e@example.com')));
+    // A token email with capitals is compared lowercased.
+    const caps = testEnv.authenticatedContext(ADMIN, { email: 'Admin@Example.com', email_verified: true }).firestore();
+    await assertSucceeds(setDoc(hh(caps, 'invites', 'f@example.com'), invite('f@example.com')));
   });
 
   test('invitee finds own invite via collection-group query on email', async () => {

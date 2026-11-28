@@ -65,7 +65,7 @@ export function mountSettings(session) {
       <ul id="inviteList" class="people"></ul>
       <h4>Members</h4>
       <ul id="memberList" class="people"></ul>
-      <p class="muted tiny">Invites are single-use. The invited person joins by signing in with that Google account; if they already use Spendmark, they are asked whether to join when they next open it.</p>
+      <p class="muted tiny">Invites are single-use. The invited person signs in with that Google account and is asked whether to join; the invite shows your email so they know it is from you.</p>
     </div>` : ''}`;
 
   const defVis = $('#defVis');
@@ -107,7 +107,7 @@ export function mountSettings(session) {
       btn.disabled = true;
       say('Sending the invite…');
       try {
-        const r = await inviteMember(hid, check.email);
+        const r = await inviteMember(hid, check.email, session.user.email);
         say(r.status === 'already-invited'
           ? `${r.email} is already invited.`
           : `Invited ${r.email}. Ask them to sign in to Spendmark with that Google account.`);

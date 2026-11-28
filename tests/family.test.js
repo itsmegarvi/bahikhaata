@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkInvite, joinWarning, normaliseEmail } from '../src/family.js';
+import { checkInvite, inviteOfferText, joinWarning, normaliseEmail } from '../src/family.js';
 
 test('normaliseEmail trims and lowercases', () => {
   assert.equal(normaliseEmail('  B@Example.COM '), 'b@example.com');
@@ -65,4 +65,10 @@ test('joinWarning: an unknown count (either one) gives the truthful unknown vari
   assert.equal(joinWarning({ ownExpenses: 0, otherMembers: null }), unknown);
   assert.equal(joinWarning({ ownExpenses: 2, otherMembers: null }),
     `Your 2 expenses stay in your current household and will no longer be visible to you. ${unknown}`);
+});
+
+test('inviteOfferText names the inviting admin by email, or an unknown inviter for an old invite (R27)', () => {
+  assert.equal(inviteOfferText({ email: 'b@example.com', invitedByEmail: 'mum@example.com' }), 'From mum@example.com, for b@example.com');
+  assert.equal(inviteOfferText({ email: 'b@example.com', invitedByEmail: null }), 'From an unknown inviter, for b@example.com');
+  assert.equal(inviteOfferText({ email: 'b@example.com' }), 'From an unknown inviter, for b@example.com');
 });

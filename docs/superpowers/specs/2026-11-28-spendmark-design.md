@@ -72,7 +72,10 @@ households/{hid}
   adminUid, name, createdAt
 
 households/{hid}/invites/{email}
-  invitedBy, createdAt                // email lowercased; created by the admin only
+  email, hid, invitedBy, invitedByEmail, createdAt
+                                      // email lowercased; created by the admin only;
+                                      // invitedByEmail = the admin's verified email (rules
+                                      // enforce it), shown to the invitee on the join card
 
 households/{hid}/categories/{id}
   name, icon, color, kind: expense|income|transfer, archived
@@ -110,7 +113,7 @@ Categories and subcategories are shared across the household (so charts line up)
 - `expenses` update and delete: owner only. The admin can read but not edit or delete another member's data.
 - `categories` and `subcategories`: members create and edit. Nothing is hard-deleted, only archived, so an expense never points at a missing category.
 - `members/{uid}` and `imports`: owner and admin read; owner writes.
-- Joining without a server: a signed-in user may create their own `members/{uid}` doc only if `invites/{their verified email}` exists (or they are the admin creating the household). The admin creates invites and can remove a member.
+- Joining without a server: a signed-in user may create their own `members/{uid}` doc only if `invites/{their verified email}` exists (or they are the admin creating the household). The admin creates invites and can remove a member. Joining is always explicit: the app lists every pending invite with the inviter's email and joins only when the user taps Join (also for a brand-new user, who can instead start their own household); joining consumes only that invite.
 - Rules are not filters. The client issues separate queries: "mine" (`ownerUid == me`), "shared" (`visibility == 'shared'`), and "everyone" (admin only).
 - Rules must be tested in the Firebase emulator, including "member B cannot read member A's private expense" and "non-member cannot read anything".
 

@@ -238,7 +238,9 @@ async function enterApp(user) {
   }
   if (session.user?.uid !== user.uid) return; // signed out or switched meanwhile
   if (household.removed) clearCachedHousehold(user.uid); // never reopen the old household offline
-  if (household.pendingInvite && (household.removed || inviteDismissedFor !== user.uid)) {
+  // A removed or brand-new user always sees their invites; a member can dismiss them for this run.
+  if (household.pendingInvites?.length
+    && (household.removed || household.newUser || inviteDismissedFor !== user.uid)) {
     showJoinCard(user, household);
   } else if (household.removed) {
     showRemoved(user);
@@ -271,18 +273,22 @@ function enterHousehold(user, { hid, role }) {
 const doSignOut = () => signOut().catch(() => {});
 
 function showJoinCard(user, household) {
-  const { pendingInvite, removed } = household;
+  const { pendingInvites, removed, newUser } = household;
+  const current = Boolean(household.hid);
   renderJoinCard($('#joinRoot'), {
-    email: pendingInvite.email,
+    invites: pendingInvites,
     removed: Boolean(removed),
-    loadFootprint: removed ? null : () => householdFootprint(household.hid, user.uid),
+    newUser: Boolean(newUser),
+    role: household.role,
+    loadFootprint: current ? () => householdFootprint(household.hid, user.uid) : null,
   }, {
-    onJoin: async () => enterHousehold(user, await joinInvitedHousehold(user, pendingInvite)),
+    onJoin: async (invite) => enterHousehold(user, await joinInvitedHousehold(user, invite)),
     onNotNow: () => {
       inviteDismissedFor = user.uid;
       if (removed) showRemoved(user);
       else enterHousehold(user, household);
     },
+    onStartOwn: async () => enterHousehold(user, await startOwnHousehold(user)),
     onSignOut: doSignOut,
   });
   showView('viewJoin');

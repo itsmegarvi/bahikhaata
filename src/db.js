@@ -60,20 +60,33 @@ const newMember = (user, role) => ({
   role,
 });
 
-// Invites for the user's verified, lowercased email, as [{hid, email, ref}], read from the server.
-// The rules only let a verified email read them; an unverified user gets [].
+// Invites for the user's verified, lowercased email, as [{hid, email, invitedByEmail, ref}],
+// oldest first, read from the server. The rules only let a verified email read them; an
+// unverified user gets []. invitedByEmail is the inviting admin's verified email (ruling R27);
+// an invite written before R27 has none and shows as an unknown inviter (null).
 async function findInvites(db, user) {
   if (!user.emailVerified || !user.email) return [];
   const { getDocsFromServer, query, collectionGroup, where, limit } = fs;
   const snap = await getDocsFromServer(
     query(collectionGroup(db, 'invites'), where('email', '==', user.email.toLowerCase()), limit(10)),
   );
-  return snap.docs.map((d) => ({ hid: d.data().hid, email: d.data().email, ref: d.ref }));
+  return snap.docs
+    .map((d) => {
+      const v = d.data();
+      return {
+        hid: v.hid, email: v.email, ref: d.ref, createdAt: Number(v.createdAt) || 0,
+        invitedByEmail: typeof v.invitedByEmail === 'string' && v.invitedByEmail ? v.invitedByEmail : null,
+      };
+    })
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
+// What the app (the join card) gets for each pending invite.
+const publicInvite = ({ hid, email, invitedByEmail }) => ({ hid, email, invitedByEmail });
+
 // Inside a transaction: join the invite's household as 'member' (members/{uid}, invite deleted
-// because it is single-use, users/{uid} pointer written) in one commit. Shared by first sign-in
-// (ensureHousehold step 2) and the join card (joinInvitedHousehold).
+// because it is single-use, users/{uid} pointer written) in one commit. Only the chosen invite
+// is consumed; any other pending invite stays. Used by the join card (joinInvitedHousehold).
 function joinInTx(tx, db, user, inviteRef, hid) {
   tx.set(fs.doc(db, 'households', hid, 'members', user.uid), newMember(user, 'member'));
   tx.delete(inviteRef);
@@ -101,38 +114,41 @@ async function currentInTx(tx, db, uid) {
 
 // A racing join can be rejected outright rather than retried: when another tab or device has
 // already consumed the invite, the rules deny this commit (no invite left). If that other call
-// joined `wantHid` (any hid when null) for us, return what it wrote; otherwise rethrow.
-async function recoverDeniedJoin(db, uid, err, wantHid = null) {
+// joined `wantHid` for us, return what it wrote; otherwise rethrow.
+async function recoverDeniedJoin(db, uid, err, wantHid) {
   if (err?.code !== 'permission-denied') throw err;
   const p = await fs.getDocFromServer(fs.doc(db, 'users', uid));
   if (!p.exists()) throw err;
   const { hid } = p.data();
-  if (wantHid && hid !== wantHid) throw err;
+  if (hid !== wantHid) throw err;
   const m = await fs.getDocFromServer(fs.doc(db, 'households', hid, 'members', uid));
   if (!m.exists()) throw err;
   return { hid, role: m.data().role };
 }
 
 /**
- * Find the user's household. Never switches a user between households by itself (ruling R26).
- * Resolves one of:
- *   {hid, role}                              the household to enter;
- *   {hid, role, pendingInvite: {hid, email}} a member somewhere, with an invite to ANOTHER
- *                                            household: the app shows the join card;
- *   {hid: null, role: null, removed: true [, pendingInvite]}
- *                                            the pointer is stale (the admin removed them): the
- *                                            app shows the join card or the "removed" screen.
+ * Find the user's household. Never puts a user in a household by itself: joining always needs
+ * the user to tap Join on the join card (rulings R26, R27). Resolves one of:
+ *   {hid, role}                         the household to enter;
+ *   {hid, role, pendingInvites}         a member somewhere, with invites to OTHER households:
+ *                                       the app shows the join card;
+ *   {hid: null, role: null, removed: true [, pendingInvites]}
+ *                                       the pointer is stale (the admin removed them): the app
+ *                                       shows the join card or the "removed" screen;
+ *   {hid: null, role: null, newUser: true, pendingInvites}
+ *                                       a brand-new user with invites: the join card, with
+ *                                       "Start my own household instead".
+ * pendingInvites is a non-empty list of {hid, email, invitedByEmail|null}, oldest first.
  * Steps:
  *   1. users/{uid} pointer -> members/{uid} in that household. When it is a membership, also look
- *      for an invite to another household (server only; offline that check is skipped quietly).
- *      When the members doc is gone (removed), report removed, with any pending invite.
- *   2. No pointer (brand-new user): an invite for their verified, lowercased email -> join as
- *      'member' straight away (joinInTx).
- *   3. No pointer and no invite: create a household with them as admin (createInTx).
- * Steps 2 and 3 run in a transaction that re-reads the pointer, so two tabs or devices signing
- * in at the same moment end up in ONE household. "Not found" only counts when the server said
- * so, so an offline device never joins or creates a stray household: it throws instead, and the
- * caller falls back to its cached hid.
+ *      for invites to other households (server only; offline that check is skipped quietly).
+ *      When the members doc is gone (removed), report removed, with any pending invites.
+ *   2. No pointer (brand-new user): invites for their verified, lowercased email -> report them.
+ *   3. No pointer and no invite: create a household with them as admin (createInTx), in a
+ *      transaction that re-reads the pointer, so two tabs or devices signing in at the same
+ *      moment end up in ONE household.
+ * "Not found" only counts when the server said so, so an offline device never creates a stray
+ * household: it throws instead, and the caller falls back to its cached hid.
  */
 export async function ensureHousehold(user) {
   requireDb();
@@ -153,23 +169,24 @@ export async function ensureHousehold(user) {
       const current = { hid, role: member.data().role };
       let invites = [];
       try { invites = await findInvites(db, user); } catch { /* offline or unavailable: carry on */ }
-      const other = invites.find((i) => i.hid !== hid);
-      return other ? { ...current, pendingInvite: { hid: other.hid, email: other.email } } : current;
+      const others = invites.filter((i) => i.hid !== hid).map(publicInvite);
+      return others.length ? { ...current, pendingInvites: others } : current;
     }
     requireServer(member);
     // Stale pointer: the admin removed this member. Never create a household silently.
     // Any invite counts here, including a fresh one to the household they were removed from.
     // On ANY lookup error report plain "removed" rather than throwing, so the app never falls
     // back to the cached old household (the removed screen's "Try again" checks again).
-    const [other] = await findInvites(db, user).catch(() => []);
-    return other
-      ? { hid: null, role: null, removed: true, pendingInvite: { hid: other.hid, email: other.email } }
+    const invites = (await findInvites(db, user).catch(() => [])).map(publicInvite);
+    return invites.length
+      ? { hid: null, role: null, removed: true, pendingInvites: invites }
       : { hid: null, role: null, removed: true };
   }
 
-  // 2a. Brand-new user: look for an invite. Collection-group queries cannot run inside a
-  // transaction, so this stays outside; the transaction re-reads the invite doc before using it.
-  const inviteRef = (await findInvites(db, user))[0]?.ref || null;
+  // 2. Brand-new user with invites: never join silently (a stranger who knows the app could have
+  // invited them). The join card lists every invite with the inviter's email.
+  const invites = (await findInvites(db, user)).map(publicInvite);
+  if (invites.length) return { hid: null, role: null, newUser: true, pendingInvites: invites };
 
   // New household id, chosen once so transaction retries do not mint more ids.
   const householdRef = doc(collection(db, 'households'));
@@ -179,15 +196,9 @@ export async function ensureHousehold(user) {
     const current = await currentInTx(tx, db, uid);
     if (current) return current;
 
-    // 2b. Join by invite, if it is still there.
-    if (inviteRef) {
-      const inv = await tx.get(inviteRef);
-      if (inv.exists()) return joinInTx(tx, db, user, inviteRef, inv.data().hid);
-    }
-
     // 3. New household, this user as admin.
     return createInTx(tx, db, user, householdRef);
-  }).catch((err) => (inviteRef ? recoverDeniedJoin(db, uid, err) : Promise.reject(err)));
+  });
 }
 
 // The join card's Join button: join the invited household (ruling R26). One transaction re-reads
@@ -426,7 +437,7 @@ export async function householdFootprint(hid, uid) {
   return { ownExpenses, otherMembers };
 }
 
-// Pending invites ([{email, hid, invitedBy, createdAt}], oldest first). Invites are single-use:
+// Pending invites ([{email, hid, invitedBy, invitedByEmail, createdAt}], oldest first). Invites are single-use:
 // joining deletes one, so every doc here is still pending. Returns the unsubscribe function.
 export function listInvites(hid, cb, onError = (err) => console.error('listInvites', err)) {
   requireDb();
@@ -438,11 +449,15 @@ export function listInvites(hid, cb, onError = (err) => console.error('listInvit
 // Invite the Google account with this email (lowercased: invite ids are the lowercased email).
 // Resolves {status: 'invited'|'already-invited', email}; an existing invite is left untouched.
 // Runs in a transaction (server only), which also reads the household's adminUid for invitedBy.
-/** @param {string} hid @param {string} email */
-export async function inviteMember(hid, email) {
+// invitedByEmail is the signed-in admin's own email: the rules require it to equal their verified
+// token email (ruling R27), so the invitee sees who really invited them.
+/** @param {string} hid @param {string} email @param {string} inviterEmail */
+export async function inviteMember(hid, email, inviterEmail) {
   requireDb();
   const clean = String(email ?? '').trim().toLowerCase();
   if (!clean || clean.includes('/')) throw new Error('inviteMember needs an email address');
+  const by = String(inviterEmail ?? '').trim().toLowerCase();
+  if (!by) throw new Error("inviteMember needs the admin's own email");
   const db = currentDb;
   const ref = fs.doc(db, 'households', hid, 'invites', clean);
   return fs.runTransaction(db, async (tx) => {
@@ -450,7 +465,7 @@ export async function inviteMember(hid, email) {
     if (!household.exists()) throw new Error('No such household');
     const existing = await tx.get(ref);
     if (existing.exists()) return { status: 'already-invited', email: clean };
-    tx.set(ref, { email: clean, hid, invitedBy: household.data().adminUid, createdAt: Date.now() });
+    tx.set(ref, { email: clean, hid, invitedBy: household.data().adminUid, invitedByEmail: by, createdAt: Date.now() });
     return { status: 'invited', email: clean };
   });
 }

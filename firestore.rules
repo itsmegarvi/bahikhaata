@@ -82,11 +82,15 @@ service cloud.firestore {
 
       match /invites/{email} {
         allow read: if isAdmin(hid);
+        // R27: the invite names the inviting admin by their verified email, so the invitee's
+        // join card shows who really invited them.
         allow create: if isAdmin(hid)
+          && verifiedEmail()
           && email == email.lower()
           && request.resource.data.email == email
           && request.resource.data.hid == hid
-          && request.resource.data.invitedBy == uid();
+          && request.resource.data.invitedBy == uid()
+          && request.resource.data.invitedByEmail == request.auth.token.email.lower();
         // R9: invites are single-use. The invitee deletes their own invite in the join batch.
         allow delete: if isAdmin(hid)
           || (verifiedEmail() && resource.data.email == request.auth.token.email.lower());

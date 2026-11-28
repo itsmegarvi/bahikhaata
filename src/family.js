@@ -28,6 +28,16 @@ export function checkInvite(input, { ownEmail, pending }) {
 }
 
 /**
+ * One join-card line for a pending invite: who invited (the admin's verified email, ruling R27)
+ * and for which email. An invite written before R27 has no inviter email.
+ * @param {{email: string, invitedByEmail?: string|null}} invite
+ */
+export function inviteOfferText({ email, invitedByEmail }) {
+  const from = typeof invitedByEmail === 'string' && invitedByEmail.trim() ? invitedByEmail.trim() : 'an unknown inviter';
+  return `From ${from}, for ${email}`;
+}
+
+/**
  * What the join card must warn about before a user leaves their current household (ruling R26).
  * null when the household is trivially empty: they are its only member and own no expenses there.
  * A null count means "could not tell" (offline, or not readable) and warns as if non-empty.
