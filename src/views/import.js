@@ -18,7 +18,7 @@ import { loadSheetJs, matricesFromFile } from '../import/sheet.js';
 import { commitImport } from '../import/commit.js';
 import { balanceMessage } from '../import/balance.js';
 import {
-  buildPreview, defaultCategoryFor, fileKind, finalRows, matrixWithMapping, parseSheets, previewDiffers, ruleFromRow,
+  buildPreview, defaultCategoryFor, fileKind, finalRows, hasTable, matrixWithMapping, parseSheets, previewDiffers, ruleFromRow,
 } from '../import/session.js';
 
 const COLS = [['date', 'Date'], ['details', 'Details'], ['debit', 'Debit'], ['credit', 'Credit'], ['balance', 'Balance'], ['ref', 'Ref']];
@@ -33,7 +33,7 @@ export function mountImport(session) {
     <div class="card" id="impPick">
       <p class="muted">Import a bank statement (SBI PDF, or a CSV/Excel export). The file is read on this device and never uploaded. Nothing is saved until you check the preview and tap Import.</p>
       <label class="btn primary" for="impFile">Choose statement file</label>
-      <input id="impFile" class="visually-hidden" type="file" accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv">
+      <input id="impFile" class="visually-hidden" type="file" accept=".pdf,.csv,.tsv,.txt,.xlsx,.xls,application/pdf,text/csv">
       <p id="impStatus" class="tiny muted" role="status" aria-live="polite"></p>
     </div>
     <form id="impPw" class="card hidden" autocomplete="off" novalidate>
@@ -128,7 +128,7 @@ export function mountImport(session) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const kind = fileKind(file.name, bytes);
-      if (!kind) { status('That file is not a PDF, CSV or Excel statement.'); return; }
+      if (!kind) { status('That file is not a PDF, CSV, text or Excel statement.'); return; }
       st.kind = kind;
       let parsed;
       if (kind === 'pdf') {
@@ -141,6 +141,10 @@ export function mountImport(session) {
         const XLSX = await loadSheetJs();
         if (run !== st.run) return;
         st.matrices = matricesFromFile(XLSX, bytes, kind);
+        if (!hasTable(st.matrices)) {
+          status('No table found in this file. Download the statement as PDF, CSV or Excel and try again.');
+          return;
+        }
         parsed = parseSheets(st.matrices);
         st.sheetIndex = parsed.sheet >= 0 ? parsed.sheet : biggestSheet(st.matrices);
       }

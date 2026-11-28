@@ -55,3 +55,15 @@ test('every sheet of a workbook is returned, in order', () => {
   assert.equal(ms.length, 2);
   assert.equal(parseSheets(ms).sheet, 1);
 });
+
+// M6: an SBI "Excel" download that is really an HTML table or tab-delimited text, read as text.
+test('an HTML-table .xls and a tab-delimited .xls are read as text, values kept raw', () => {
+  const html = '<html><body><table><tr><td>Txn Date</td><td>Description</td><td>Debit</td><td>Credit</td><td>Balance</td></tr>'
+    + '<tr><td>01/11/2026</td><td>UPI/ZOMATO</td><td>250.00</td><td></td><td>9,750.00</td></tr></table></body></html>';
+  const [m] = matricesFromFile(XLSX, enc(html), 'csv');
+  assert.deepEqual(m[1], ['01/11/2026', 'UPI/ZOMATO', '250.00', '', '9,750.00']);
+  assert.deepEqual(normaliseRows(parseSheets([m]).rows).map((t) => [t.date, t.amountPaise]), [['2026-11-01', 25000]]);
+  const tsv = 'Txn Date\tDescription\tDebit\tCredit\tBalance\n01/11/2026\tUPI/ZOMATO\t250.00\t\t9,750.00\n';
+  const [t] = matricesFromFile(XLSX, enc(tsv), 'csv');
+  assert.deepEqual(t[1], ['01/11/2026', 'UPI/ZOMATO', '250.00', '', '9,750.00']);
+});

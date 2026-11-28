@@ -249,8 +249,16 @@ export function fileKind(name, bytes) {
   if (starts(0x25, 0x50, 0x44, 0x46)) return 'pdf'; // %PDF
   if (starts(0x50, 0x4b, 0x03, 0x04)) return 'sheet'; // zip (xlsx)
   if (starts(0xd0, 0xcf, 0x11, 0xe0)) return 'sheet'; // OLE (xls)
-  if (/\.csv$/i.test(name || '')) return 'csv';
+  // Anything else with a statement-like extension is read as text by SheetJS ('csv' kind), which
+  // detects HTML tables and tab- or comma-separated text: SBI "Excel" downloads are often an HTML
+  // table or tab-delimited text named .xls (final review M6).
+  if (/\.(csv|tsv|txt|xls|xlsx)$/i.test(name || '')) return 'csv';
   return null;
+}
+
+/** Whether any sheet has a non-blank cell (SheetJS found something table-like). */
+export function hasTable(matrices) {
+  return (matrices || []).some((m) => (m || []).some((row) => (row || []).some((c) => String(c ?? '').trim() !== '')));
 }
 
 /** Of several sheets' matrices, the first with a statement table. */

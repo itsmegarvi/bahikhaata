@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildPreview, finalRows, flagWords, defaultCategoryFor, ruleFromRow, fileKind, matrixWithMapping, parseSheets,
-  previewDiffers,
+  previewDiffers, hasTable,
 } from '../src/import/session.js';
 import { planImport } from '../src/import/dedupe.js';
 import { normaliseRows } from '../src/import/normalise.js';
@@ -341,7 +341,24 @@ describe('helpers', () => {
     assert.equal(fileKind('a.csv', b('PK\x03\x04')), 'sheet');
     assert.equal(fileKind('a.xls', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])), 'sheet');
     assert.equal(fileKind('stmt.CSV', b('Date,Details')), 'csv');
-    assert.equal(fileKind('notes.txt', b('hello')), null);
+    // Edited by M6 (final review): a text-like .txt is now handed to SheetJS as text.
+    assert.equal(fileKind('notes.txt', b('hello')), 'csv');
+    assert.equal(fileKind('photo.jpg', b('hello')), null);
+  });
+
+  // M6: SBI "Excel" downloads are often HTML or tab-delimited text named .xls: let SheetJS try.
+  test('fileKind routes text-like .xls, .xlsx, .tsv and .txt to the text reader', () => {
+    const b = (s) => new TextEncoder().encode(s);
+    assert.equal(fileKind('statement.xls', b('<html><table><tr><td>Date</td></tr></table></html>')), 'csv');
+    assert.equal(fileKind('statement.XLS', b('Txn Date\tDescription\tDebit')), 'csv');
+    assert.equal(fileKind('statement.xlsx', b('Date,Details')), 'csv');
+    assert.equal(fileKind('statement.tsv', b('Date\tDetails')), 'csv');
+  });
+
+  test('hasTable: false when every sheet is empty', () => {
+    assert.equal(hasTable([]), false);
+    assert.equal(hasTable([[], [['', ' ']]]), false);
+    assert.equal(hasTable([[], [['Date', 'Details']]]), true);
   });
 
   test('matrixWithMapping parses a headerless matrix; a missing balance column is allowed', () => {
