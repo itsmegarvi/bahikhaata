@@ -195,6 +195,36 @@ describe('buildPreview', () => {
     assert.equal(out.totals.review, 1);
   });
 
+  // I4 (final review): one-to-one matching. A stored row already accounted for by an exact skip in
+  // this file does not flag another new row, and each stored row flags at most one new row.
+  test('resumed import: a new row sharing date and amount with a row this file already skipped is not flagged', async () => {
+    // Two different ₹250 payments on 01-11; the first was saved by an earlier, partly failed import.
+    const rows = [
+      raw('01-11-2026', 'UPI/DR/111111111111/ZOMATO/SBIN/zomato@okaxis', '250.00', '', '9,750.00'),
+      raw('01-11-2026', 'UPI/DR/333333333333/CHAAYOS/SBIN/chaayos@okaxis', '250.00', '', '9,500.00'),
+    ];
+    const keys = await buildPreview({ rows, headerFound: true });
+    const saved = keys.rows[0].txn.refKey;
+    const existing = [{ refKey: saved }];
+    const imported = [{ id: 'x1', source: 'import', refKey: saved, importId: 'imp-1', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food' }];
+    const m = await buildPreview({ rows, headerFound: true, existing, imported });
+    assert.equal(m.skipped, 1);
+    assert.equal(m.rows.length, 1);
+    assert.deepEqual(m.rows[0].txn.flags, []); // ticked by default
+    assert.equal(finalRows(m, { categories: CATS, edits: new Map([[m.rows[0].idx, { categoryId: 'food' }]]) }).items[0].include, true);
+  });
+
+  test('one stored row flags at most one new row', async () => {
+    const rows = [
+      raw('01-11-2026', 'UPI/DR/111111111111/ZOMATO/SBIN/zomato@okaxis', '250.00', '', '9,750.00'),
+      raw('01-11-2026', 'UPI/DR/333333333333/CHAAYOS/SBIN/chaayos@okaxis', '250.00', '', '9,500.00'),
+    ];
+    // A CSV import of the same day saved one ₹250 row under a key this PDF does not produce.
+    const imported = [{ id: 'x1', source: 'import', refKey: 'k-csv', importId: 'imp-csv', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food' }];
+    const m = await buildPreview({ rows, headerFound: true, imported });
+    assert.deepEqual(m.rows.map((r) => r.txn.flags.includes('possible-duplicate')), [true, false]);
+  });
+
   test('a transfer from an earlier import still matches on the statement direction', async () => {
     const imported = [{ id: 'x1', source: 'import', refKey: 'k', importId: 'i', type: 'transfer', amountPaise: 500000, date: '2026-11-03', categoryId: 'tr' }];
     const m = await buildPreview({ rows: ROWS, headerFound: true, imported });

@@ -97,12 +97,20 @@ export async function buildPreview({ rows, headerFound, override = false, existi
   }
   // Possible duplicates: same day, amount and statement direction as a row an earlier import (or
   // merge) already saved. A stored transfer has lost its direction, so it matches either way.
-  const prior = (Array.isArray(imported) ? imported : []).filter((e) => e && typeof e.refKey === 'string' && e.refKey);
+  // Matching is one-to-one (final review I4): a stored row whose refKey this file already skipped
+  // exactly is accounted for and flags nothing, and each remaining stored row flags at most one
+  // new row (an exact direction match is used before a stored transfer).
+  const skippedKeys = new Set(all.toAdd.filter((t) => !fresh.has(t.idx)).map((t) => t.refKey));
+  const pool = (Array.isArray(imported) ? imported : [])
+    .filter((e) => e && typeof e.refKey === 'string' && e.refKey && !skippedKeys.has(e.refKey));
   for (const r of newRows) {
     const dir = r.txn.originalType ?? r.txn.type;
-    const dup = prior.some((e) => e.date === r.txn.date && e.amountPaise === r.txn.amountPaise
-      && (e.type === dir || e.type === 'transfer'));
-    if (dup && !r.txn.flags.includes(DUP)) r.txn.flags.push(DUP);
+    const same = (e) => e.date === r.txn.date && e.amountPaise === r.txn.amountPaise;
+    let k = pool.findIndex((e) => same(e) && e.type === dir);
+    if (k < 0) k = pool.findIndex((e) => same(e) && e.type === 'transfer');
+    if (k < 0) continue;
+    pool.splice(k, 1);
+    if (!r.txn.flags.includes(DUP)) r.txn.flags.push(DUP);
   }
 
   // Statement-edge safeguard: a no-ref duplicate on the first or last date may be a different
