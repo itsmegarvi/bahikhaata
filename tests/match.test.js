@@ -107,3 +107,10 @@ test('inputs are not mutated', () => {
   assert.deepEqual(txns, sT);
   assert.deepEqual(manual, sM);
 });
+
+test('rule re-typed rows: match on the statement direction, or on the current type', () => {
+  const retyped = [imp('2025-02-01', 25000, { type: 'transfer', originalType: 'expense' })];
+  assert.equal(findMergeCandidates(retyped, [man('e', '2025-02-01', 25000)]).size, 1);
+  assert.equal(findMergeCandidates(retyped, [man('t', '2025-02-01', 25000, { type: 'transfer' })]).size, 1);
+  assert.equal(findMergeCandidates(retyped, [man('i', '2025-02-01', 25000, { type: 'income' })]).size, 0);
+});

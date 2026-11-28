@@ -207,3 +207,40 @@ test('inputs are not mutated and toAdd items are new objects', async () => {
     assert.notEqual(t.flags, rows[i].flags);
   });
 });
+
+// --- refKeys must not depend on rule-altered types (originalType) ---
+import { applyRules } from '../src/import/rules.js';
+
+const MIXED = [
+  txn('2025-03-01', 150000, 'CARD PAYMENT 4111', { ref: 'CP1' }),
+  txn('2025-03-01', 5000, 'CARD PAYMENT CASHBACK'),
+  txn('2025-03-02', 5000, 'CARD PAYMENT CASHBACK'),
+  txn('2025-03-02', 5000, 'CARD PAYMENT CASHBACK'),
+  txn('2025-03-03', 9900, 'UPI/DR/412345678901/X/SBIN/x@ybl', { ref: '412345678901' }),
+  txn('2025-03-03', 2000, 'CARD PAYMENT REFUND', { type: 'income' }),
+];
+const TRANSFER_RULE = { match: 'card payment', categoryId: 'transfer', type: 'transfer' };
+
+test('refKeys are identical whether or not a transfer rule re-typed the rows', async () => {
+  const plain = await planImport(MIXED, []);
+  const ruled = await planImport(MIXED.map((t) => applyRules(t, [TRANSFER_RULE])), []);
+  assert.deepEqual(keysOf(ruled), keysOf(plain));
+  const plainDesc = await planImport([...MIXED].reverse(), [], { order: 'desc' });
+  const ruledDesc = await planImport([...MIXED].reverse().map((t) => applyRules(t, [TRANSFER_RULE])), [], { order: 'desc' });
+  assert.deepEqual(keysOf(ruledDesc), keysOf(plainDesc));
+});
+
+test('re-importing after adding a transfer rule adds nothing', async () => {
+  const first = await planImport(MIXED, []);
+  const again = await planImport(
+    MIXED.map((t) => applyRules(t, [TRANSFER_RULE])),
+    first.toAdd.map((t) => ({ refKey: t.refKey })),
+  );
+  assert.equal(again.toAdd.length, 0);
+  assert.equal(again.skipped, MIXED.length);
+});
+
+test('refKeyFor uses originalType over type', async () => {
+  const t = MIXED[1];
+  assert.equal(await refKeyFor({ ...t, type: 'transfer', originalType: 'expense' }, 0), await refKeyFor(t, 0));
+});

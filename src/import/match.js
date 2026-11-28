@@ -17,7 +17,8 @@ function eligible(e) {
 }
 
 /**
- * Pair each imported txn with at most one unlinked manual expense of the same type and amount
+ * Pair each imported txn with at most one unlinked manual expense of the same amount whose type
+ * equals the txn's `originalType ?? type` (statement direction) or its current `type`, and
  * dated within 3 days (inclusive), one-to-one. Pairs are chosen greedily over all candidates:
  * closest date first, then the earliest manual `createdAt`, then list order.
  * @param {(Txn & {refKey: string})[]} txns
@@ -37,7 +38,9 @@ export function findMergeCandidates(txns, manual) {
     const tDay = dayNumber(t.date);
     if (tDay === null) return;
     for (const c of pool) {
-      if (c.e.amountPaise !== t.amountPaise || c.e.type !== t.type) continue;
+      if (c.e.amountPaise !== t.amountPaise) continue;
+      // Statement direction (originalType) is the reliable signal; the rule-set type also counts.
+      if (c.e.type !== (t.originalType ?? t.type) && c.e.type !== t.type) continue;
       const diff = Math.abs(c.day - tDay);
       if (diff <= WINDOW_DAYS) pairs.push({ i, j: c.j, e: c.e, diff });
     }

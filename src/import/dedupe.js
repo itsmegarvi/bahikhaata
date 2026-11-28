@@ -4,7 +4,8 @@
 //   with a bank ref:  `ref|<ref>|<date>|<amountPaise>|<type>`            (occurrence 0)
 //                     `ref|<ref>|<date>|<amountPaise>|<type>|<occurrence>` (occurrence >= 1)
 //   without a ref:    `noref|<date>|<amountPaise>|<type>|<details>|<occurrence>`
-// where <ref> is trimmed, <details> is lower-cased, whitespace-collapsed and trimmed, and an
+// where <type> is `txn.originalType ?? txn.type` (the statement direction, so a transfer rule
+// never changes a key), <ref> is trimmed, <details> is lower-cased, whitespace-collapsed and trimmed, and an
 // empty/blank ref counts as no ref. Occurrence is 0-based and numbered in CHRONOLOGICAL order
 // among rows of one import sharing the same group key (see planImport).
 
@@ -12,6 +13,11 @@
 
 function normRef(ref) {
   return typeof ref === 'string' && ref.trim() ? ref.trim() : null;
+}
+
+/** The statement's debit/credit direction, immune to transfer rules (see rules.js). */
+function keyType(txn) {
+  return txn.originalType ?? txn.type;
 }
 
 function normDetails(details) {
@@ -22,18 +28,18 @@ function normDetails(details) {
 function canonical(txn, occurrence) {
   const ref = normRef(txn.ref);
   if (ref) {
-    const base = `ref|${ref}|${txn.date}|${txn.amountPaise}|${txn.type}`;
+    const base = `ref|${ref}|${txn.date}|${txn.amountPaise}|${keyType(txn)}`;
     return occurrence > 0 ? `${base}|${occurrence}` : base;
   }
-  return `noref|${txn.date}|${txn.amountPaise}|${txn.type}|${normDetails(txn.details)}|${occurrence}`;
+  return `noref|${txn.date}|${txn.amountPaise}|${keyType(txn)}|${normDetails(txn.details)}|${occurrence}`;
 }
 
 /** Group key: rows with the same key are numbered 0, 1, 2... by occurrence. */
 function groupKey(txn) {
   const ref = normRef(txn.ref);
   return ref
-    ? `ref|${ref}|${txn.date}|${txn.amountPaise}|${txn.type}`
-    : `noref|${txn.date}|${txn.amountPaise}|${txn.type}|${normDetails(txn.details)}`;
+    ? `ref|${ref}|${txn.date}|${txn.amountPaise}|${keyType(txn)}`
+    : `noref|${txn.date}|${txn.amountPaise}|${keyType(txn)}|${normDetails(txn.details)}`;
 }
 
 async function sha256Hex(text) {

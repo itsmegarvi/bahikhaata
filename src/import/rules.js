@@ -10,7 +10,8 @@ import { extractMerchant } from './merchant.js';
 /**
  * Case-insensitive substring match of each rule over the narration plus the extracted
  * merchant and vpa. The first matching rule wins. Only a `type: 'transfer'` rule changes the
- * type. Empty / whitespace-only / non-string `match` values never match.
+ * type; it first records the parser-derived type as `originalType` (only if not already set,
+ * so re-applying rules keeps the first one). Empty / whitespace-only / non-string `match` values never match.
  * Returns a new object; the input is untouched.
  * @param {Txn} txn
  * @param {Rule[]} rules
@@ -32,7 +33,11 @@ export function applyRules(txn, rules) {
     if (!needle || !haystack.includes(needle)) continue;
     out.categoryId = rule.categoryId;
     if (rule.subcategoryId !== undefined) out.subcategoryId = rule.subcategoryId;
-    if (rule.type === 'transfer') out.type = 'transfer';
+    if (rule.type === 'transfer') {
+      // Keep the statement's debit/credit direction: refKeys and matching depend on it.
+      if (out.originalType === undefined) out.originalType = txn.type;
+      out.type = 'transfer';
+    }
     return out;
   }
   return out;

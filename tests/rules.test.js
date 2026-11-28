@@ -89,3 +89,18 @@ test('input txn and rules are not mutated', () => {
   assert.notEqual(out.flags, t.flags);
   assert.deepEqual(out.flags, ['balance-mismatch']);
 });
+
+test('a transfer rule records the parser-derived type as originalType', () => {
+  const out = applyRules(txn('CARD PAYMENT 4111'), [{ match: 'card payment', categoryId: 't', type: 'transfer' }]);
+  assert.equal(out.type, 'transfer');
+  assert.equal(out.originalType, 'expense');
+});
+
+test('applying rules twice keeps the first originalType', () => {
+  const rule = [{ match: 'card payment', categoryId: 't', type: 'transfer' }];
+  const once = applyRules(txn('CARD PAYMENT 4111', { type: 'income' }), rule);
+  const twice = applyRules(once, rule);
+  assert.equal(twice.type, 'transfer');
+  assert.equal(twice.originalType, 'income');
+  assert.equal(once.originalType, 'income');
+});

@@ -15,9 +15,11 @@
  */
 
 /**
- * A normalised transaction.
- * @typedef {{date: string, details: string, type: 'expense'|'income', amountPaise: number,
- *   balancePaise: number | null, ref: string | null, flags: string[]}} Txn
+ * A normalised transaction. `type` may become 'transfer' via applyRules, which then keeps the
+ * parser-derived direction in `originalType` (refKeys and matching use `originalType ?? type`).
+ * @typedef {{date: string, details: string, type: 'expense'|'income'|'transfer', amountPaise: number,
+ *   balancePaise: number | null, ref: string | null, flags: string[],
+ *   originalType?: 'expense'|'income'}} Txn
  */
 
 export {};
