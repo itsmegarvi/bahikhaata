@@ -50,19 +50,22 @@ export function parseStatementItems(items, override) {
     const columns = cleanOverride(override);
     return { rows: parseFrom(lines, 0, overrideLayout(columns)).rows, headerFound: false, columns };
   }
-  // Every header candidate is tried; candidates with the same layout (a header repeated on
-  // later pages) count as one, tried from its first occurrence. The winner is chosen by evidence.
-  /** @type {{header: Header, start: number}[]} */
+  // Header candidates are grouped by their label sequence (the recognised labels, left to
+  // right): every occurrence of a sequence, on any page and at any x, is the same table. Each
+  // group is parsed from its first occurrence, switching to each later occurrence's columns
+  // when it is met. Groups with different sequences compete by evidence.
+  /** @type {{header: Header, start: number, key: string}[]} */
   const groups = [];
   for (let i = 0; i < lines.length; i++) {
     const header = headerAt(lines, i);
     if (!header) continue;
-    if (!groups.some((g) => sameLayout(g.header, header))) groups.push({ header, start: i + header.consumed });
+    const key = labelSequence(header);
+    if (!groups.some((g) => g.key === key)) groups.push({ header, start: i + header.consumed, key });
     i += header.consumed - 1;
   }
   const tried = groups.map((g) => {
     const layout = headerLayout(g.header, lines, g.start);
-    return { layout, ...parseFrom(lines, g.start, layout) };
+    return { layout, ...parseFrom(lines, g.start, layout, g.key) };
   });
   const best = pickByEvidence(tried.map((t) => ({ rows: t.rows, claims: t.rowLines })));
   if (best < 0) return { rows: [], headerFound: false, columns: null };
@@ -70,12 +73,8 @@ export function parseStatementItems(items, override) {
   return { rows, headerFound: true, columns: derivedColumns(layout, minAnchor) };
 }
 
-/** Same recognised columns, each header label within 4 pt of the other's. */
-function sameLayout(a, b) {
-  const ka = Object.keys(a.cols).sort();
-  const kb = Object.keys(b.cols).sort();
-  return ka.join() === kb.join() && ka.every((id) => Math.abs(a.cells[a.cols[id]].x - b.cells[b.cols[id]].x) <= 4);
-}
+/** The recognised column ids of a header, left to right, e.g. "date,details,ref,debit,credit,balance". */
+const labelSequence = (header) => Object.entries(header.cols).sort((a, b) => a[1] - b[1]).map(([id]) => id).join(',');
 
 /** A row that looks like a transaction: a balance and exactly one of debit/credit. */
 const plausible = (r) => Boolean(r.balance) && Boolean(r.debit) !== Boolean(r.credit);
@@ -287,7 +286,10 @@ function headerAt(lines, i) {
 function headerLayout(header, lines, start) {
   const idAt = new Map(Object.entries(header.cols).map(([id, idx]) => [idx, id]));
   const cells = header.cells;
-  const dateLines = lines.slice(start).filter((l) => l.items.some((it) => isDateText(it.text)));
+  const dateLines = [];
+  for (let j = start; j < lines.length && !headerAt(lines, j); j++) {
+    if (lines[j].items.some((it) => isDateText(it.text))) dateLines.push(lines[j]);
+  }
   const centred = headersCentred(cells[header.cols.date], dateLines);
   const cols = cells.map((c, k) => {
     const id = idAt.get(k) ?? null;
@@ -362,17 +364,23 @@ function derivedColumns(layout, minAnchor) {
 // ---------------------------------------------------------------- rows
 
 /**
- * @typedef {{line: Line, cells: Record<string, Pos[]>, kind: 'header'|'row'|'cont'|'frag'|'other'}} Classified
+ * @typedef {{line: Line, cells: Record<string, Pos[]>, kind: 'header'|'row'|'cont'|'frag'|'other', first?: boolean}} Classified
  */
 
-/** Rows from lines[start..] using a column layout. */
-function parseFrom(lines, start, layout) {
+/**
+ * Rows from lines[start..] using a column layout. With `key`, a later header with the same
+ * label sequence replaces the layout with its own columns (a repeated header, possibly at
+ * another x offset); other headers are skipped.
+ */
+function parseFrom(lines, start, firstLayout, key = null) {
   /** @type {Classified[]} */
   const cls = [];
+  let layout = firstLayout;
   for (let j = start; j < lines.length; j++) {
     const repeated = headerAt(lines, j);
     if (repeated) {
       cls.push({ line: lines[j], cells: {}, kind: 'header' });
+      if (key !== null && labelSequence(repeated) === key) layout = headerLayout(repeated, lines, j + repeated.consumed);
       j += repeated.consumed - 1;
       continue;
     }
@@ -383,7 +391,7 @@ function parseFrom(lines, start, layout) {
       const id = assign(layout, it);
       if (id) (cells[id] ??= []).push(it);
     }
-    cls.push({ line, cells, kind: classify(line, cells) });
+    cls.push({ line, cells, kind: classify(line, cells), first: layout === firstLayout });
   }
   attachFragments(cls);
 
@@ -419,7 +427,8 @@ function parseFrom(lines, start, layout) {
   let afterRepeatedHeader = false;
   /** @type {Record<string, number>} */
   const minAnchor = {};
-  const accept = (cells) => {
+  const accept = (cells, first) => {
+    if (!first) return;
     for (const [id, its] of Object.entries(cells)) for (const it of its) minAnchor[id] = Math.min(minAnchor[id] ?? Infinity, anchorOf(it));
   };
   const text = (cells, id) => (cells[id] ?? []).map((it) => it.text).join(' ');
@@ -436,7 +445,7 @@ function parseFrom(lines, start, layout) {
       rows.push(row);
       rowLines.push(line);
       cur = { row, details: details ? [details] : [], ref: ref ? [ref] : [], page: line.page, y: line.y };
-      accept(cells);
+      accept(cells, c.first);
     } else if (kind === 'cont' && cur) {
       const dy = line.y - cur.y;
       const ok = line.page === cur.page
@@ -451,7 +460,7 @@ function parseFrom(lines, start, layout) {
         cur.row.ref = cur.ref.join(' ');
         cur.page = line.page;
         cur.y = line.y;
-        accept(cells);
+        accept(cells, c.first);
       }
     }
     if (kind !== 'frag') afterRepeatedHeader = false;

@@ -617,3 +617,61 @@ test('re-review #3: parseMatrix picks the real header over a summary row with da
   // a real header repeated further down still adds no rows
   assert.deepEqual(parseMatrix([...summary, ...real, MATRIX_HEADER, toMatrixRow(ROWS[0])]), { rows: [...expected(ROWS), raw(ROWS[0])], headerFound: true });
 });
+
+// ---------------------------------------------------------------- re-review 2: repeated headers at other x offsets
+
+const SBI6 = ['date', 'details', 'ref', 'debit', 'credit', 'balance'];
+const manyRows = (n, from = 0) => Array.from({ length: n }, (_, k) => {
+  const i = from + k;
+  return { date: `${String(1 + (i % 28)).padStart(2, '0')}-11-2026`, details: `UPI/DR/${4100000 + i}/MERCHANT ${i}`,
+    debit: `${i + 1}.00`, balance: `${(100000 - i).toLocaleString('en-IN')}.00`, ref: `UPI${4100000 + i}` };
+});
+/** Expected rows, each on the page where the fixture drew its ref. */
+const expectedOnPages = (rows, items) => rows.map((r) => raw(r, items.find((i) => i.text === r.ref).page));
+const HEADER_TEXTS = new Set(Object.values({ date: 'Date', details: 'Details', debit: 'Debit', credit: 'Credit', balance: 'Balance', ref: 'Ref No.' }));
+const isHeaderItem = (items, i) => HEADER_TEXTS.has(i.text) && i.y === Math.min(...items.filter((j) => j.page === i.page).map((j) => j.y));
+const shiftPages = (items, dx, { headerOnly = false, minPage = 2 } = {}) => items.map((i) => {
+  if (i.page < minPage || (headerOnly && !isHeaderItem(items, i))) return i;
+  return { ...i, x: i.x + (typeof dx === 'function' ? dx(i.page) : dx) };
+});
+
+test('re-review 2: pages 2+ shifted right (header and data) keep every page-1 row', async () => {
+  const rows = manyRows(80);
+  const { items } = await makeStatement({ columnOrder: SBI6, rows, preamble: true, repeatHeader: true, rowsPerPage: 20 });
+  for (const dx of [5, 8, 12]) {
+    const res = parseStatementItems(shiftPages(items, dx));
+    assert.equal(res.rows.length, 80, `shift ${dx}`);
+    assert.deepEqual(res.rows, expectedOnPages(rows, items), `shift ${dx}`);
+  }
+});
+
+test('re-review 2: a longer page 1 (40 rows) and shorter shifted later pages (25 rows)', async () => {
+  const first = manyRows(40);
+  const rest = manyRows(50, 40);
+  const { items: a } = await makeStatement({ columnOrder: SBI6, rows: first });
+  const { items: b } = await makeStatement({ columnOrder: SBI6, rows: rest, repeatHeader: true, rowsPerPage: 25 });
+  const base = [...a, ...b.map((i) => ({ ...i, page: i.page + 1 }))];
+  for (const dx of [5, 8]) {
+    const res = parseStatementItems(shiftPages(base, dx));
+    assert.deepEqual(res.rows, [...first.map((r) => raw(r, 1)), ...rest.map((r, k) => raw(r, k < 25 ? 2 : 3))], `shift ${dx}`);
+  }
+});
+
+test('re-review 2: header labels alone shifted on pages 2+, data in place', async () => {
+  const rows = manyRows(80);
+  const { items } = await makeStatement({ columnOrder: SBI6, rows, preamble: true, repeatHeader: true, rowsPerPage: 20 });
+  for (const dx of [6, 15]) {
+    const res = parseStatementItems(shiftPages(items, dx, { headerOnly: true }));
+    assert.deepEqual(res.rows, expectedOnPages(rows, items), `header shift ${dx}`);
+  }
+});
+
+test('re-review 2: 500 rows over 10 pages with a per-page shift return exactly 500 unique rows', async () => {
+  const rows = manyRows(500);
+  const { items } = await makeStatement({ columnOrder: SBI6, rows, preamble: true, repeatHeader: true }); // pages as full as they fit
+  assert.equal(Math.max(...items.map((i) => i.page)), 10);
+  const res = parseStatementItems(shiftPages(items, (p) => p * 5));
+  assert.equal(res.rows.length, 500);
+  assert.equal(new Set(res.rows.map((r) => r.ref)).size, 500);
+  assert.deepEqual(res.rows, expectedOnPages(rows, items));
+});
