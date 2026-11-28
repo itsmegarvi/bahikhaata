@@ -160,6 +160,20 @@ describe('buildPreview', () => {
     assert.equal(out.items[0].merge, false);
   });
 
+  // I3: the model says how much the balance check covered, so the preview never claims success
+  // for a file whose balances could not be read.
+  test('balance coverage: no Balance column -> nothing checked; full balances with opening -> every row', async () => {
+    const noBal = ROWS.map((r) => ({ ...r, balance: '' }));
+    const m = await buildPreview({ rows: noBal, headerFound: true });
+    assert.equal(m.ok, true);
+    assert.equal(m.checked, 0);
+    assert.equal(m.readable, 0);
+    const full = await buildPreview({ rows: ROWS, headerFound: true, opening: 1000000 });
+    assert.equal(full.checked, 4);
+    assert.equal(full.readable, 4);
+    assert.equal((await buildPreview({ rows: ROWS, headerFound: true })).checked, 3);
+  });
+
   test('possible duplicate: same date, amount and direction as a row from an earlier import', async () => {
     // e.g. the same statement imported before as a CSV whose narration differs from this PDF.
     const imported = [{ id: 'x1', source: 'import', refKey: 'k-old', importId: 'imp-old', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food' }];

@@ -3,7 +3,7 @@
 // commitImport saves. Pure apart from planImport's hashing; no DOM, no network, no storage, so
 // src/views/import.js stays DOM glue and all of this runs in Node tests.
 import { normaliseRows } from './normalise.js';
-import { verifyBalances } from './balance.js';
+import { balanceCoverage, verifyBalances } from './balance.js';
 import { planImport } from './dedupe.js';
 import { applyRules } from './rules.js';
 import { extractMerchant } from './merchant.js';
@@ -112,7 +112,8 @@ export async function buildPreview({ rows, headerFound, override = false, existi
       && (t.date === firstDate || t.date === lastDate))
     .map(toRow);
 
-  return { ...base, order: verified.order, ok: verified.ok, closingMatches: verified.closingMatches,
+  const coverage = balanceCoverage(verified.txns, typeof opening === 'number' ? opening : null, verified.order);
+  return { ...base, order: verified.order, ok: verified.ok, closingMatches: verified.closingMatches, ...coverage,
     firstDate, lastDate, rows: newRows, skipped: plan.skipped, edge };
 }
 

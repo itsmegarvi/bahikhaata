@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBalances } from '../src/import/balance.js';
+import { balanceCoverage, balanceMessage, verifyBalances } from '../src/import/balance.js';
 
 const row = (type, amountPaise, balancePaise, flags = []) => ({
   date: '2026-11-01', details: 'x', type, amountPaise, balancePaise, ref: null, flags: [...flags],
@@ -185,4 +185,28 @@ test('negative DR balances crossing zero', () => {
   assert.deepEqual(verifyBalances(d, 5000), { txns: d, ok: true, closingMatches: true, order: 'desc' });
   l[1].balancePaise = -7000;
   assert.deepEqual(flagsOf(verifyBalances(l, 5000)), [[], [MM], [MM]]);
+});
+
+// I3 (final review): the preview must not claim the balance checked out when nothing was checked.
+test('balanceCoverage counts the rows whose balance arithmetic was evaluated, and the readable balances', () => {
+  assert.deepEqual(balanceCoverage(asc()), { checked: 4, readable: 5 }); // no opening: first row is the anchor
+  assert.deepEqual(balanceCoverage(asc(), 100000), { checked: 5, readable: 5 });
+  assert.deepEqual(balanceCoverage(descOf(asc()), 100000, 'desc'), { checked: 5, readable: 5 });
+  const some = asc().map((t, i) => (i === 1 || i === 3 ? { ...t, balancePaise: null } : t));
+  assert.deepEqual(balanceCoverage(some), { checked: 2, readable: 3 });
+  assert.deepEqual(balanceCoverage(asc().map((t) => ({ ...t, balancePaise: null })), 100000), { checked: 0, readable: 0 });
+  assert.deepEqual(balanceCoverage([]), { checked: 0, readable: 0 });
+});
+
+test('balanceMessage: nothing checked, partly checked, all checked, mismatch', () => {
+  assert.deepEqual(balanceMessage({ ok: true, checked: 0, total: 5, readable: 0 }),
+    { good: false, text: 'No balances could be read, so rows could not be verified.' });
+  assert.deepEqual(balanceMessage({ ok: true, checked: 0, total: 5, readable: 1 }),
+    { good: false, text: 'Not enough balances could be read, so rows could not be verified.' });
+  assert.deepEqual(balanceMessage({ ok: true, checked: 4, total: 5, readable: 5 }),
+    { good: true, text: '4 of 5 rows verified: the running balance checks out on those.' });
+  assert.deepEqual(balanceMessage({ ok: true, checked: 5, total: 5, readable: 5 }),
+    { good: true, text: 'Running balance checks out on every row.' });
+  assert.equal(balanceMessage({ ok: false, checked: 5, total: 5, readable: 5 }).good, false);
+  assert.match(balanceMessage({ ok: false, checked: 5, total: 5, readable: 5 }).text, /does not add up/);
 });

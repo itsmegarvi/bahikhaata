@@ -16,6 +16,7 @@ import { parseStatementItems } from '../import/tableParser.js';
 import { layoutDiagnostic } from '../import/diagnostic.js';
 import { loadSheetJs, matricesFromFile } from '../import/sheet.js';
 import { commitImport } from '../import/commit.js';
+import { balanceMessage } from '../import/balance.js';
 import {
   buildPreview, defaultCategoryFor, fileKind, finalRows, matrixWithMapping, parseSheets, previewDiffers, ruleFromRow,
 } from '../import/session.js';
@@ -357,9 +358,7 @@ export function mountImport(session) {
     const m = st.model;
     const { totals, canImport } = st.out;
     const order = m.order === 'desc' ? 'Newest first' : 'Oldest first';
-    const balance = m.ok
-      ? 'Running balance checks out on every row.'
-      : 'The running balance does not add up on some rows (highlighted): a row may be misread or missing. Check them against your statement.';
+    const balance = balanceMessage({ ok: m.ok, checked: m.checked ?? 0, total: m.totalRows, readable: m.readable ?? 0 });
     const closing = m.closingMatches === null
       ? 'Enter the opening balance to check the closing balance too.'
       : m.closingMatches ? 'Opening balance plus these transactions equals the closing balance.' : 'Opening balance plus these transactions does NOT equal the closing balance.';
@@ -377,7 +376,7 @@ export function mountImport(session) {
       <h3>${esc(st.fileName)}</h3>
       <p>${esc(parts.join(' · '))}</p>
       <p class="tiny muted">${m.totalRows} rows in the file · ${m.skipped} already imported (skipped) · ${totals.excluded} skipped by you · ${esc(order)}${m.firstDate ? ` · ${esc(m.firstDate)} to ${esc(m.lastDate)}` : ''}</p>
-      <p class="${m.ok ? 'imp-ok' : 'error'}">${esc(balance)}</p>
+      <p class="${balance.good ? 'imp-ok' : 'error'}">${esc(balance.text)}</p>
       <p class="tiny ${m.closingMatches === false ? 'error' : 'muted'}">${esc(closing)}</p>
       <form class="row gap imp-opening" data-act="opening-form">
         <label class="tiny" for="impOpening">Opening balance ₹</label>

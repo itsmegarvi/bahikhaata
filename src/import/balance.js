@@ -17,15 +17,20 @@ function scan(chrono, opening) {
   const bad = new Set();
   let prev = typeof opening === 'number' ? opening : null;
   let pending = 0;
+  let checked = 0;
   chrono.forEach((t, i) => {
     if (t.balancePaise === null) {
       pending += signed(t);
       return;
     }
-    if (prev !== null && prev + pending + signed(t) !== t.balancePaise) bad.add(i);
+    if (prev !== null) {
+      checked += 1;
+      if (prev + pending + signed(t) !== t.balancePaise) bad.add(i);
+    }
     prev = t.balancePaise;
     pending = 0;
   });
+  bad.checked = checked;
   return bad;
 }
 
@@ -63,4 +68,36 @@ export function verifyBalances(txns, opening = null) {
     closingMatches = opening + total === last.balancePaise;
   }
   return { txns: out, ok: badOrig.size === 0 && closingMatches !== false, closingMatches, order };
+}
+
+/**
+ * How much of the statement the balance check actually covered (final review I3): `checked` is
+ * the number of rows whose arithmetic was evaluated (a row with a balance and a known previous
+ * balance or opening), `readable` the rows with a balance at all.
+ * @param {Txn[]} txns @param {number|null} [opening] @param {'asc'|'desc'} [order]
+ * @returns {{checked: number, readable: number}}
+ */
+export function balanceCoverage(txns, opening = null, order = 'asc') {
+  const list = Array.isArray(txns) ? txns : [];
+  const chrono = order === 'desc' ? [...list].reverse() : list;
+  return {
+    checked: scan(chrono, typeof opening === 'number' ? opening : null).checked,
+    readable: list.filter((t) => t.balancePaise !== null && t.balancePaise !== undefined).length,
+  };
+}
+
+/**
+ * The preview's balance line. Never says the balance checked out when nothing was checked.
+ * @param {{ok: boolean, checked: number, total: number, readable: number}} r
+ * @returns {{good: boolean, text: string}}
+ */
+export function balanceMessage({ ok, checked, total, readable }) {
+  if (!ok) {
+    return { good: false, text: 'The running balance does not add up on some rows (highlighted): a row may be misread or missing. Check them against your statement.' };
+  }
+  if (!checked) {
+    return { good: false, text: readable ? 'Not enough balances could be read, so rows could not be verified.' : 'No balances could be read, so rows could not be verified.' };
+  }
+  if (checked < total) return { good: true, text: `${checked} of ${total} rows verified: the running balance checks out on those.` };
+  return { good: true, text: 'Running balance checks out on every row.' };
 }
