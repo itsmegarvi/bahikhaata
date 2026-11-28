@@ -307,6 +307,27 @@ describe('removeMember', () => {
     assert.equal((await rowsAs('bee', 'shared', hid)).length, 2);
   });
 
+  // I1 (final review): a removed member must not rewrite their old rows into the shared view.
+  test('a removed member cannot update their old expense or import record (denied); a member can (allowed); owner delete still works', async () => {
+    await raw((db) => setDoc(doc(db, 'households', hid, 'imports', 'imp1'), { ownerUid: 'bee', fileName: 'a.pdf', createdAt: 1 }));
+    // Allowed while B is a member.
+    const { db: before } = signInAs('bee', { email: 'b@example.com' });
+    await assertSucceeds(updateDoc(doc(before, 'households', hid, 'expenses', ids.bPrivate), { note: 'edited' }));
+    await assertSucceeds(updateDoc(doc(before, 'households', hid, 'imports', 'imp1'), { fileName: 'b.pdf' }));
+
+    signInAs('admin');
+    await removeMember(hid, 'bee');
+
+    // Denied after removal: flipping the old private row to shared with new text, editing the import.
+    const { db: bdb } = signInAs('bee', { email: 'b@example.com' });
+    await assertFails(updateDoc(doc(bdb, 'households', hid, 'expenses', ids.bPrivate), { visibility: 'shared', note: 'spam', amountPaise: 999 }));
+    await assertFails(updateDoc(doc(bdb, 'households', hid, 'imports', 'imp1'), { fileName: 'c.pdf' }));
+    assert.equal((await rawDoc('households', hid, 'expenses', ids.bPrivate)).visibility, 'private');
+    // Still allowed: the owner reads and deletes their own old rows.
+    await assertSucceeds(getDoc(doc(bdb, 'households', hid, 'expenses', ids.bPrivate)));
+    await assertSucceeds(deleteDoc(doc(bdb, 'households', hid, 'expenses', ids.bShared)));
+  });
+
   test('a removed member with no invite gets the removed state and no silent household; a fresh invite then shows as pendingInvite', async () => {
     signInAs('admin');
     await removeMember(hid, 'bee');

@@ -157,14 +157,16 @@ service cloud.firestore {
               || isAdmin(hid)
               || (resource.data.visibility == 'shared' && isMember(hid)));
         allow create: if isMember(hid) && validExpense();
-        allow update: if signedIn() && resource.data.ownerUid == uid() && validExpense();
+        // A removed member keeps read and delete on their old rows but cannot rewrite them
+        // (e.g. flip an old row to shared with new text) once they are no longer a member.
+        allow update: if isMember(hid) && resource.data.ownerUid == uid() && validExpense();
         allow delete: if signedIn() && resource.data.ownerUid == uid();
       }
 
       match /imports/{id} {
         allow read: if signedIn() && (resource.data.ownerUid == uid() || isAdmin(hid));
         allow create: if isMember(hid) && request.resource.data.ownerUid == uid();
-        allow update: if signedIn()
+        allow update: if isMember(hid)
           && resource.data.ownerUid == uid()
           && request.resource.data.ownerUid == uid();
         allow delete: if signedIn() && resource.data.ownerUid == uid();
