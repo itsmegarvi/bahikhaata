@@ -43,9 +43,13 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    function invitePath(hid) {
+      return /databases/$(database)/documents/households/$(hid)/invites/$(request.auth.token.email.lower());
+    }
+
+    // Invite exists before this write. The join batch must also delete it (single-use, R9).
     function hasInvite(hid) {
-      return verifiedEmail()
-        && exists(/databases/$(database)/documents/households/$(hid)/invites/$(request.auth.token.email.lower()));
+      return verifiedEmail() && exists(invitePath(hid));
     }
 
     // Collection-group rule: a user finds their invite without knowing the household id,
@@ -61,7 +65,9 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.adminUid == uid()
         && request.resource.data.adminUid == resource.data.adminUid;
-      allow delete: if signedIn() && resource.data.adminUid == uid();
+      // R8: never deleted in v1. Firestore keeps subcollections after a doc delete, so a
+      // deleted household id could be recreated by anyone who then reads all its expenses.
+      allow delete: if false;
 
       match /invites/{email} {
         allow read: if isAdmin(hid);
@@ -70,7 +76,9 @@ service cloud.firestore {
           && request.resource.data.email == email
           && request.resource.data.hid == hid
           && request.resource.data.invitedBy == uid();
-        allow delete: if isAdmin(hid);
+        // R9: invites are single-use. The invitee deletes their own invite in the join batch.
+        allow delete: if isAdmin(hid)
+          || (verifiedEmail() && resource.data.email == request.auth.token.email.lower());
         allow update: if false;
       }
 
@@ -88,7 +96,9 @@ service cloud.firestore {
           && memberUid == uid()
           && validMember()
           && ((isAdminAfter(hid) && request.resource.data.role == 'admin')
-              || (hasInvite(hid) && request.resource.data.role == 'member'));
+              || (hasInvite(hid)
+                  && !existsAfter(invitePath(hid))
+                  && request.resource.data.role == 'member'));
         allow update: if signedIn()
           && memberUid == uid()
           && validMember()

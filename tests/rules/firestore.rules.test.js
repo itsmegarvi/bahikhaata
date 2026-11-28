@@ -252,10 +252,18 @@ describe('households', () => {
       await assertFails(updateDoc(hh(adminDb()), { adminUid: B }));
     });
 
-    test('members read the household doc; admin deletes it, B cannot', async () => {
+    test('members read the household doc; nobody deletes it, not even the admin (R8)', async () => {
       await assertSucceeds(getDoc(hh(bDb())));
+      await assertSucceeds(updateDoc(hh(adminDb()), { name: 'still mine' }));
       await assertFails(deleteDoc(hh(bDb())));
-      await assertSucceeds(deleteDoc(hh(adminDb())));
+      await assertFails(deleteDoc(hh(adminDb())));
+    });
+
+    test('after an attempted admin delete, B cannot take over the household or read admin private data', async () => {
+      await assertFails(deleteDoc(hh(adminDb())));
+      await assertFails(setDoc(hh(bDb()), { adminUid: B, name: 'mine now', createdAt: 2 }));
+      await assertFails(getDoc(hh(bDb(), 'expenses', 'adminPrivate')));
+      await assertSucceeds(getDoc(hh(adminDb(), 'expenses', 'adminPrivate')));
     });
 
     test('a non-admin cannot create own members doc by claiming to be admin of an existing household', async () => {
@@ -264,34 +272,66 @@ describe('households', () => {
   });
 });
 
+// The join flow (R9): one batch creates members/{uid} and consumes (deletes) the invite.
+function join(db, memberUid, data, { inviteEmail = B_EMAIL, deleteInvite = true } = {}) {
+  const batch = writeBatch(db);
+  batch.set(hh(db, 'members', memberUid), data);
+  if (deleteInvite) batch.delete(hh(db, 'invites', inviteEmail));
+  return batch.commit();
+}
+
 describe('joining: members/{uid} create', () => {
   beforeEach(() => seed({ withMemberB: false }));
 
-  test('B creates members/B with invite for verified email: allowed', async () => {
-    await assertSucceeds(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
+  test('B joins with a batch that creates members/B and deletes the invite: allowed', async () => {
+    await assertSucceeds(join(bDb(), B, member('B', 'member')));
+    let inviteStillExists;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      inviteStillExists = (await getDoc(hh(ctx.firestore(), 'invites', B_EMAIL))).exists();
+    });
+    if (inviteStillExists !== false) throw new Error('invite should have been consumed');
+  });
+
+  test('a join that does not delete the invite: denied', async () => {
+    await assertFails(join(bDb(), B, member('B', 'member'), { deleteInvite: false }));
+    await assertFails(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
   });
 
   test('B with unverified email: denied', async () => {
     const db = bDb({ email: B_EMAIL, email_verified: false });
-    await assertFails(setDoc(hh(db, 'members', B), member('B', 'member')));
+    await assertFails(join(db, B, member('B', 'member')));
   });
 
   test('uninvited outsider: denied', async () => {
-    await assertFails(setDoc(hh(cDb(), 'members', C), member('C', 'member')));
+    await assertFails(join(cDb(), C, member('C', 'member'), { inviteEmail: 'c@example.com' }));
   });
 
   test('invited user cannot create someone else members doc', async () => {
-    await assertFails(setDoc(hh(bDb(), 'members', C), member('C', 'member')));
+    await assertFails(join(bDb(), C, member('C', 'member')));
   });
 
   test('invited user cannot grant themselves role admin', async () => {
-    await assertFails(setDoc(hh(bDb(), 'members', B), member('B', 'admin')));
+    await assertFails(join(bDb(), B, member('B', 'admin')));
   });
 
   test('after joining, B can create an expense', async () => {
     await assertFails(setDoc(hh(bDb(), 'expenses', 'pre'), expense(B)));
-    await assertSucceeds(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
+    await assertSucceeds(join(bDb(), B, member('B', 'member')));
     await assertSucceeds(setDoc(hh(bDb(), 'expenses', 'post'), expense(B)));
+  });
+
+  test('removed member cannot rejoin until the admin issues a fresh invite', async () => {
+    await assertSucceeds(join(bDb(), B, member('B', 'member')));
+    await assertSucceeds(deleteDoc(hh(adminDb(), 'members', B)));
+    // Invite was consumed by the first join, so both join shapes now fail.
+    await assertFails(join(bDb(), B, member('B', 'member')));
+    await assertFails(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
+    await assertFails(getDoc(hh(bDb(), 'expenses', 'adminShared')));
+    await assertSucceeds(
+      setDoc(hh(adminDb(), 'invites', B_EMAIL), { email: B_EMAIL, hid: HID, invitedBy: ADMIN, createdAt: 2 }),
+    );
+    await assertSucceeds(join(bDb(), B, member('B', 'member')));
+    await assertSucceeds(getDoc(hh(bDb(), 'expenses', 'adminShared')));
   });
 });
 
@@ -299,7 +339,8 @@ describe('joining without an invite', () => {
   beforeEach(() => seed({ withMemberB: false, withInvite: false }));
 
   test('B with verified email but no invite: denied', async () => {
-    await assertFails(setDoc(hh(bDb(), 'members', B), member('B', 'member')));
+    await assertFails(join(bDb(), B, member('B', 'member'), { deleteInvite: false }));
+    await assertFails(join(bDb(), B, member('B', 'member')));
   });
 });
 
@@ -371,6 +412,12 @@ describe('invites', () => {
     await assertFails(getDocs(query(collectionGroup(unverified, 'invites'), where('email', '==', B_EMAIL))));
     await assertFails(getDocs(query(collectionGroup(cDb(), 'invites'), where('email', '==', B_EMAIL))));
     await assertFails(getDocs(collectionGroup(bDb(), 'invites')));
+  });
+
+  test('invitee may delete own invite; another user may not', async () => {
+    await assertFails(deleteDoc(hh(cDb(), 'invites', B_EMAIL)));
+    await assertFails(deleteDoc(hh(bDb({ email: B_EMAIL, email_verified: false }), 'invites', B_EMAIL)));
+    await assertSucceeds(deleteDoc(hh(bDb(), 'invites', B_EMAIL)));
   });
 
   test('admin reads invites of own household', async () => {
