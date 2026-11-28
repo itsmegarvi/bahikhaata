@@ -94,7 +94,9 @@ async function readItems(doc) {
       if (!text) continue;
       // The viewport flips PDF space (origin bottom-left, y up) to top-left with y down.
       const [x, y] = viewport.convertToViewportPoint(it.transform[4], it.transform[5]);
-      items.push({ page: p, x: round(x), y: round(y), text });
+      // Width of the text run in the same units as x (pdf.js gives it in page units).
+      const w = round(Math.abs(it.width ?? 0) * viewport.scale);
+      items.push({ page: p, x: round(x), y: round(y), w, text });
     }
     page.cleanup();
   }

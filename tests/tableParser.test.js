@@ -337,7 +337,9 @@ test('degenerate input never throws', async () => {
   assert.deepEqual(parseMatrix([[]]), noneM);
   assert.deepEqual(parseMatrix([['Date']]), noneM);
   assert.deepEqual(parseMatrix([null, 'x', [null, undefined, 3]]), noneM);
-  assert.deepEqual(parseMatrix([MATRIX_HEADER]), { rows: [], headerFound: true });
+  // R-review #3: a header with no rows under it is not a success
+  assert.deepEqual(parseMatrix([MATRIX_HEADER]), noneM);
+  assert.deepEqual(parseMatrix([MATRIX_HEADER, ['Total', '', '', '', '1,000.00', '']]), noneM);
 });
 
 test('parseMatrix: blank rows skipped, repeated header ignored, continuation rows join details, footer ignored', () => {
@@ -364,4 +366,195 @@ test('parseMatrix: blank rows skipped, repeated header ignored, continuation row
 test('parseMatrix: numeric cells (XLSX) are stringified and trimmed', () => {
   const m = [MATRIX_HEADER, ['  01-11-2026 ', ' SWIGGY  ORDER ', 450, null, 9550, undefined]];
   assert.deepEqual(parseMatrix(m).rows, [{ date: '01-11-2026', details: 'SWIGGY ORDER', debit: '450', credit: '', balance: '9550', ref: '', page: 1 }]);
+});
+
+// ---------------------------------------------------------------- review fixes (probe regressions)
+
+/** Rough Helvetica width, used by the probe layout below to place and size its items. */
+function probeWidth(text, f) {
+  let em = 0;
+  for (const ch of text) {
+    if (/[0-9]/.test(ch)) em += 0.556;
+    else if (/[ .,:;'|!iljI]/.test(ch)) em += 0.278;
+    else if (/[-/()frt]/.test(ch)) em += 0.333;
+    else if (/[mwMW]/.test(ch)) em += 0.86;
+    else if (/[A-Z]/.test(ch)) em += 0.68;
+    else em += 0.53;
+  }
+  return em * f;
+}
+
+/**
+ * The reviewer's SBI-like probe layout: Txn Date, Value Date, Description, Ref No./Cheque No.,
+ * Debit, Credit, Balance; amounts right-aligned, headers aligned by `headerAlign`, rows 14 pt
+ * apart, wrapped lines 10 pt apart. Items carry `w` unless `noWidth`.
+ */
+function probeLayout({ f = 7.5, headerAlign = 'left', rows, extra = [], refWrap = false, noWidth = false }) {
+  const C = [['date', 40, 60, 'Txn Date'], ['vd', 100, 60, 'Value Date'], ['details', 160, 170, 'Description'],
+    ['ref', 330, 80, 'Ref No./Cheque No.'], ['debit', 410, 60, 'Debit'], ['credit', 470, 60, 'Credit'], ['balance', 530, 60, 'Balance']];
+  const AMT = new Set(['debit', 'credit', 'balance']);
+  const items = [];
+  const put = (x, y, text) => items.push({ page: 1, x, y, ...(noWidth ? {} : { w: probeWidth(text, f) }), text });
+  let y = 100;
+  for (const [id, x, cw, lab] of C) {
+    const tw = probeWidth(lab, f);
+    put(headerAlign === 'center' ? x + (cw - tw) / 2 : headerAlign === 'right' && AMT.has(id) ? x + cw - 2 - tw : x + 2, y, lab);
+  }
+  for (const r of rows) {
+    y += 14;
+    for (const [id, x, cw] of C) {
+      const v = id === 'vd' ? r.date : r[id];
+      if (!v) continue;
+      put(AMT.has(id) ? x + cw - 2 - probeWidth(v, f) : x + 2, y + (r.jit?.[id] ?? 0), v);
+    }
+    for (const c of r.cont ?? []) {
+      y += 10;
+      put(162, y, c);
+      if (refWrap && r.refc) put(332, y, r.refc);
+    }
+  }
+  for (const e of extra) put(e.x, y + e.dy, e.text);
+  return items;
+}
+const PROBE_ROWS = [
+  { date: '01-11-2026', details: 'UPI/DR/1/SWIGGY', ref: 'TRANSFER TO', refc: '4897694162092', debit: '5.00', balance: '1,23,45,678.00', cont: ['swiggy@icici'] },
+  { date: '01-11-2026', details: 'NEFT BIG', credit: '10,00,000.00', balance: '1,33,45,678.00' },
+  { date: '02-11-2026', details: 'RTGS', debit: '10,00,000.00', balance: '1,23,45,678.00' },
+  { date: '03-11-2026', details: 'X', credit: '0.99', balance: '5.00' },
+  { date: '04-11-2026', details: '', balance: '' },
+];
+const probeExpected = ({ refWrap = false } = {}) => [
+  { ...raw(PROBE_ROWS[0], 1, 'UPI/DR/1/SWIGGY swiggy@icici'), ref: refWrap ? 'TRANSFER TO 4897694162092' : 'TRANSFER TO' },
+  ...PROBE_ROWS.slice(1).map((r) => raw(r)),
+];
+
+test('review #1: right-aligned amounts under left/centre/right headers, 6-11 pt (probe layout)', () => {
+  for (const f of [6, 7, 8, 9, 10, 11]) {
+    for (const headerAlign of ['left', 'right', 'center']) {
+      const res = parseStatementItems(probeLayout({ f, headerAlign, rows: PROBE_ROWS }));
+      assert.deepEqual(res.rows, probeExpected(), `f=${f} header ${headerAlign}`);
+    }
+  }
+});
+
+const MIXED = [
+  { date: '01-11-2026', valueDate: '01-11-2026', details: 'NEFT CR BONUS', credit: '10,00,000.00', balance: '10,09,550.00', ref: 'N1' },
+  { date: '02-11-2026', valueDate: '02-11-2026', details: 'RTGS DR BUILDER', debit: '10,00,000.00', balance: '9,550.00', ref: 'R1' },
+  { date: '03-11-2026', valueDate: '03-11-2026', details: 'UPI CHAI', debit: '0.99', balance: '9,549.01' },
+  { date: '04-11-2026', valueDate: '04-11-2026', details: 'INTEREST', credit: '0.99', balance: '9,550.00' },
+  { date: '05-11-2026', valueDate: '05-11-2026', details: 'UPI SNACK', debit: '5.00', balance: '9,545.00' },
+  { date: '06-11-2026', valueDate: '06-11-2026', details: 'CASH DEPOSIT', credit: '1,00,000.00', balance: '1,09,545.00' },
+];
+
+test('review #1: fixture with left/centre headers and right-aligned amounts at several font sizes', async () => {
+  const labels = { date: 'Txn Date', details: 'Description', ref: 'Ref No./Cheque No.' };
+  for (const fontSize of [6, 7, 8, 9, 11]) {
+    for (const headerAlign of ['left', 'center', 'right']) {
+      for (const columnOrder of [['date', 'valueDate', 'details', 'ref', 'debit', 'credit', 'balance'], ['date', 'details', 'credit', 'debit', 'balance', 'ref']]) {
+        const { items } = await makeStatement({ columnOrder, rows: MIXED, preamble: true, amountAlign: 'right', headerAlign, fontSize, labels });
+        assert.ok(items.every((i) => i.w > 0), 'fixture items carry widths');
+        const res = parseStatementItems(items);
+        const tag = `${fontSize}pt header ${headerAlign} ${columnOrder.join(',')}`;
+        assert.equal(res.headerFound, true, tag);
+        assert.deepEqual(res.rows, expected(MIXED), tag);
+        // the derived map, passed back as an override, assigns the same way
+        assert.deepEqual(parseStatementItems(items, res.columns).rows, res.rows, `override ${tag}`);
+      }
+    }
+  }
+});
+
+test('review #2: a continuation line carrying both a narration tail and a ref tail keeps both', async () => {
+  for (const f of [7, 9]) {
+    const res = parseStatementItems(probeLayout({ f, rows: PROBE_ROWS, refWrap: true }));
+    assert.deepEqual(res.rows, probeExpected({ refWrap: true }), `f=${f}`);
+  }
+  const rows = [
+    { date: '01-11-2026', details: 'UPI/DR/412345678901 SWIGGY INSTAMART', debit: '450.00', balance: '9,550.00', ref: 'TRANSFER TO', refCont: '4897694162092' },
+    ROWS[1],
+  ];
+  const { items } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows, preamble: true, wrapEvery: 20 });
+  assert.deepEqual(parseStatementItems(items).rows, [
+    { ...raw(rows[0], 1, 'UPI/DR/412345678901 SWIGGY INSTAMART'), ref: 'TRANSFER TO 4897694162092' },
+    raw(ROWS[1], 1, 'NEFT CR-TEST0001234- SAMPLE EMPLOYER PVT LTD'),
+  ]);
+});
+
+test('review #3: a summary line that reads like a header is skipped when no rows follow it', async () => {
+  const rows = ROWS.slice(0, 3);
+  const { items: base } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows, preamble: true });
+  const hy = base.find((i) => i.text === 'Date').y;
+  const py = hy - 60;
+  const summary = [['Statement', 40], ['Date', 85], ['Opening', 150], ['Balance', 185], ['Total', 250], ['Debits', 275], ['Total', 330],
+    ['Credits', 355], ['Closing', 420], ['Balance', 455]].map(([text, x]) => ({ page: 1, x, y: py, text }));
+  const values = [['28-11-2026', 40], ['9,550.00', 150], ['2,450.00', 250], ['50,000.00', 330], ['1,09,550.00', 420]]
+    .map(([text, x]) => ({ page: 1, x, y: py + 12, text }));
+  const res = parseStatementItems([...base, ...summary, ...values]);
+  assert.equal(res.headerFound, true);
+  assert.deepEqual(res.rows, expected(rows));
+  assert.equal(res.columns.date, base.find((i) => i.text === 'Date').x);
+  // a header with nothing under it is not a success
+  const headerOnly = base.filter((i) => i.y <= hy);
+  assert.deepEqual(parseStatementItems(headerOnly), { rows: [], headerFound: false, columns: null });
+  assert.deepEqual(parseStatementItems([...summary, ...values]), { rows: [], headerFound: false, columns: null });
+});
+
+test('review #4: +/-2 pt baseline jitter on header and data rows loses nothing', async () => {
+  const rows = ROWS.slice(0, 3);
+  const { items: base } = await makeStatement({ columnOrder: ['date', 'details', 'ref', 'debit', 'credit', 'balance'], rows });
+  const at = (text) => base.find((i) => i.text === text);
+  const shift = (items, moves) => items.map((i) => (i.text in moves && Math.abs(i.y - at(i.text).y) < 0.5 ? { ...i, y: i.y + moves[i.text] } : i));
+  for (const moves of [
+    { '450.00': 2, '9,550.00': -2 }, // the reviewer's probe
+    { '450.00': -2, '9,550.00': 2, UPI412345678901: -2 },
+    { Debit: 2, Balance: -2 }, // header
+    { Debit: -2, Balance: 2, Date: -2 },
+    { Debit: 2, Balance: -2, '450.00': 2, '9,550.00': -2, '50,000.00': -2, N306261234567: 2 },
+  ]) {
+    assert.deepEqual(parseStatementItems(shift(base, moves)).rows, expected(rows), JSON.stringify(moves));
+  }
+  // larger offsets that split a row: an amount-only fragment still attaches to the nearest row
+  for (const moves of [{ '450.00': 4.5 }, { '9,550.00': -4.5 }, { '50,000.00': 5, '59,550.00': 5 }]) {
+    assert.deepEqual(parseStatementItems(shift(base, moves)).rows, expected(rows), JSON.stringify(moves));
+  }
+  // probe layout jitter
+  const jittered = PROBE_ROWS.map((r) => ({ ...r, jit: { debit: 2, balance: -1.5, ref: 2.5 } }));
+  assert.deepEqual(parseStatementItems(probeLayout({ rows: jittered })).rows, probeExpected());
+});
+
+test('review #5: footers one and two line pitches under the last row are not joined; a real third wrap line is', async () => {
+  const rows = [
+    { date: '11-11-2026', details: 'UPI/DR/412345678905 PAYTM ELECTRICITY BILL BESCOM', debit: '1,450.00', balance: '55,099.50' },
+    { date: '12-11-2026', details: 'UPI/DR/412345678906 AIRTEL POSTPAID MOBILE BILL OCT', debit: '599.00', balance: '54,500.50' },
+  ];
+  const want = [
+    raw(rows[0], 1, 'UPI/DR/412345678905 PAYTM ELECTRICITY BI LL BESCOM'),
+    raw(rows[1], 1, 'UPI/DR/412345678906 AIRTEL POSTPAID MOBI LE BILL OCT'),
+  ];
+  const footers = ['**This is a computer generated statement**', 'Closing balance carried forward', 'Statement Summary',
+    'This is a system generated statement', 'Page 1 of 1', 'End of Statement'];
+  // tight wraps (9 pt) under 14 pt rows: anything at row pitch or more under the last line is not a wrap
+  const tight = await makeStatement({ columnOrder: SPEC_ORDER, rows, preamble: true, wrapEvery: 20, wrapPitch: 9 });
+  assert.deepEqual(parseStatementItems(tight.items).rows, want, 'third wrap line of the last row joins');
+  const detailsX = tight.items.find((i) => i.text === 'Details').x;
+  const lastY = Math.max(...tight.items.map((i) => i.y));
+  for (const text of footers) {
+    for (const dy of [14, 28]) {
+      const res = parseStatementItems([...tight.items, { page: 1, x: detailsX, y: lastY + dy, text }]);
+      assert.deepEqual(res.rows, want, `${text} at +${dy}`);
+    }
+  }
+  // wraps at the same pitch as rows: the obvious footers are recognised by their text
+  const even = await makeStatement({ columnOrder: SPEC_ORDER, rows, preamble: true, wrapEvery: 20 });
+  assert.deepEqual(parseStatementItems(even.items).rows, want);
+  const lastY2 = Math.max(...even.items.map((i) => i.y));
+  for (const text of footers.filter((t) => t !== 'Closing balance carried forward')) {
+    for (const dy of [14, 28]) {
+      const res = parseStatementItems([...even.items, { page: 1, x: detailsX, y: lastY2 + dy, text }]);
+      assert.deepEqual(res.rows, want, `${text} at +${dy} (even pitch)`);
+    }
+  }
+  // the reviewer's probe: a disclaimer one row pitch under a last row with an empty narration
+  const res = parseStatementItems(probeLayout({ rows: PROBE_ROWS, extra: [{ x: 162, dy: 14, text: '**This is a computer generated statement**' }] }));
+  assert.deepEqual(res.rows, probeExpected());
 });

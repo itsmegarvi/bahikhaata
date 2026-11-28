@@ -28,6 +28,7 @@ function assertItemsMatch(actual, expected) {
     assert.equal(a.page, e.page, `item ${i} (${e.text}) page`);
     assert.ok(Math.abs(a.x - e.x) <= TOL, `item ${i} (${e.text}) x: ${a.x} vs ${e.x}`);
     assert.ok(Math.abs(a.y - e.y) <= TOL, `item ${i} (${e.text}) y: ${a.y} vs ${e.y}`);
+    assert.ok(Math.abs(a.w - e.w) <= TOL, `item ${i} (${e.text}) w: ${a.w} vs ${e.w}`);
   });
 }
 

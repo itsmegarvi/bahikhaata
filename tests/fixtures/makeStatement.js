@@ -11,7 +11,9 @@ import PDFDocument from 'pdfkit';
 /** @typedef {import('../../src/import/types.js').Item} Item */
 /**
  * @typedef {{date: string, details: string, debit?: string, credit?: string, balance: string, ref?: string,
- *   valueDate?: string}} FixtureRow
+ *   valueDate?: string, refCont?: string}} FixtureRow
+ * `refCont` is a second line of the ref cell, drawn in the ref column on the row's first
+ * continuation line (needs `wrapEvery` to give the narration at least two lines).
  */
 
 export const PAGE = { width: 595.28, height: 841.89, margin: 40 };
@@ -45,13 +47,25 @@ const PREAMBLE_VALUE_X = 170;
  *   cells and their headers on the column's right edge; default 'left'
  * @param {Partial<Record<string, string>>} [opts.labels] override header labels, e.g. {debit: 'Withdrawal'}
  * @param {boolean} [opts.footer] "Page n of N" and a disclaimer line at the bottom of every page
- * @returns {Promise<{pdf: Uint8Array, items: Item[]}>}
+ * @param {'left' | 'right' | 'center'} [opts.headerAlign] header label placement, independent of
+ *   amountAlign: 'left' = every label at its column's left edge; 'right' = debit, credit and
+ *   balance labels on the column's right edge, the rest left; 'center' = every label centred.
+ *   Default: labels are placed like their column's cells (so amountAlign 'right' moves them too)
+ * @param {number} [opts.fontSize] font size in pt (default 7); column widths and the table line
+ *   pitch scale with it, and the page gets wider if the table needs it
+ * @param {number} [opts.wrapPitch] distance from a row's line to its continuation lines and
+ *   between continuation lines (default: the table line pitch)
+ * @returns {Promise<{pdf: Uint8Array, items: Item[]}>} items carry `w`, the real Helvetica width
  */
 export async function makeStatement(opts) {
   const { columnOrder, rows, preamble = false, repeatHeader = false, wrapEvery, rowsPerPage = Infinity,
-    password, amountAlign = 'left', labels = {}, footer = false } = opts;
+    password, amountAlign = 'left', labels = {}, footer = false, headerAlign, fontSize = FONT_SIZE, wrapPitch } = opts;
   for (const id of columnOrder) if (!(id in LABELS)) throw new Error(`unknown column id: ${id}`);
   const header = { ...LABELS, ...labels };
+  const scale = fontSize / FONT_SIZE;
+  const W = Object.fromEntries(Object.entries(WIDTHS).map(([id, w]) => [id, w * scale]));
+  const pitch = LINE * scale;
+  const wrap = wrapPitch ?? pitch;
 
   const doc = new PDFDocument({
     size: 'A4', margin: 0, autoFirstPage: false, compress: true,
@@ -59,13 +73,14 @@ export async function makeStatement(opts) {
     ...(password ? { userPassword: password, ownerPassword: `${password}-owner`, pdfVersion: '1.7ext3' } : {}),
   });
   const done = collect(doc);
-  const measure = (text, bold = false) => doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(FONT_SIZE).widthOfString(text);
+  const measure = (text, bold = false) => doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize).widthOfString(text);
 
   // Column left edges, in the requested order.
   const left = {};
   let x = PAGE.margin;
-  for (const id of columnOrder) { left[id] = x; x += WIDTHS[id]; }
-  const right = (id) => left[id] + WIDTHS[id] - CELL_PAD;
+  for (const id of columnOrder) { left[id] = x; x += W[id]; }
+  const pageWidth = Math.max(PAGE.width, x + PAGE.margin);
+  const right = (id) => left[id] + W[id] - CELL_PAD;
   const cellX = (id, text, bold) => (amountAlign === 'right' && AMOUNT_COLS.has(id)
     ? right(id) - measure(text, bold) : left[id] + CELL_PAD);
 
@@ -73,7 +88,14 @@ export async function makeStatement(opts) {
   const plan = [];
   let page = 1;
   let y = TOP;
-  const put = (px, text, bold = false) => plan.push({ page, x: round(px), y: round(y), text, bold });
+  const put = (px, text, bold = false) => plan.push({ page, x: round(px), y: round(y), w: round(measure(text, bold)), text, bold });
+  const headerX = (id) => {
+    const label = header[id];
+    if (headerAlign === 'left') return left[id] + CELL_PAD;
+    if (headerAlign === 'right') return AMOUNT_COLS.has(id) ? right(id) - measure(label, true) : left[id] + CELL_PAD;
+    if (headerAlign === 'center') return left[id] + (W[id] - measure(label, true)) / 2;
+    return cellX(id, label, true);
+  };
 
   if (preamble) {
     const { opening, debits, credits, closing } = summary(rows);
@@ -94,8 +116,8 @@ export async function makeStatement(opts) {
   }
 
   const drawHeader = () => {
-    for (const id of columnOrder) put(cellX(id, header[id], true), header[id], true);
-    y += LINE;
+    for (const id of columnOrder) put(headerX(id), header[id], true);
+    y += pitch;
   };
   drawHeader();
   let linesOnPage = 0;
@@ -108,7 +130,7 @@ export async function makeStatement(opts) {
   };
 
   const fits = (id, text) => {
-    if (measure(text) > WIDTHS[id] - 2 * CELL_PAD) {
+    if (measure(text) > W[id] - 2 * CELL_PAD) {
       throw new Error(`"${text}" is too wide for the ${id} column; use wrapEvery or shorter text`);
     }
   };
@@ -121,14 +143,15 @@ export async function makeStatement(opts) {
       fits(id, text);
       put(cellX(id, text), text);
     }
-    y += LINE;
-    if (!columnOrder.includes('details')) continue;
-    for (const chunk of chunks.slice(1)) {
+    const more = columnOrder.includes('details') ? chunks.slice(1) : [];
+    y += more.length ? wrap : pitch;
+    more.forEach((chunk, k) => {
       fits('details', chunk);
       newLine();
       put(left.details + CELL_PAD, chunk);
-      y += LINE;
-    }
+      if (k === 0 && row.refCont && columnOrder.includes('ref')) { fits('ref', row.refCont); put(left.ref + CELL_PAD, row.refCont); }
+      y += k < more.length - 1 ? wrap : pitch;
+    });
   }
 
   if (footer) {
@@ -136,23 +159,23 @@ export async function makeStatement(opts) {
     for (page = 1; page <= pages; page++) {
       y = PAGE.height - 30;
       put(PAGE.margin, 'This is a computer generated statement and does not require a signature.');
-      put(PAGE.width - PAGE.margin - measure(`Page ${page} of ${pages}`), `Page ${page} of ${pages}`);
+      put(pageWidth - PAGE.margin - measure(`Page ${page} of ${pages}`), `Page ${page} of ${pages}`);
     }
   }
 
   // Draw the plan, page by page.
   const pageCount = Math.max(...plan.map((p) => p.page));
   for (let p = 1; p <= pageCount; p++) {
-    doc.addPage({ size: 'A4', margin: 0 });
+    doc.addPage({ size: pageWidth > PAGE.width ? [pageWidth, PAGE.height] : 'A4', margin: 0 });
     for (const it of plan.filter((i) => i.page === p)) {
-      doc.font(it.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(FONT_SIZE)
+      doc.font(it.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(fontSize)
         .text(it.text, it.x, it.y, { lineBreak: false, baseline: 'alphabetic' });
     }
   }
   doc.end();
   const pdf = await done;
   const items = plan
-    .map(({ page: pg, x: px, y: py, text }) => ({ page: pg, x: px, y: py, text }))
+    .map(({ page: pg, x: px, y: py, w, text }) => ({ page: pg, x: px, y: py, w, text }))
     .sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
   return { pdf, items };
 }

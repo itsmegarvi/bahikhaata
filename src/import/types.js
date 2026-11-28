@@ -3,8 +3,10 @@
 /**
  * A positioned piece of text from a PDF page.
  * `x` is measured from the left edge and `y` grows DOWNWARD from the top edge of the page
- * (PDF user units, 1/72 inch); `y` is the text baseline.
- * @typedef {{page: number, x: number, y: number, text: string}} Item
+ * (PDF user units, 1/72 inch); `y` is the text baseline. `w`, when present, is the width of the
+ * text in the same units as `x` (so `x + w` is its right edge); the table parser estimates it
+ * when it is missing.
+ * @typedef {{page: number, x: number, y: number, w?: number, text: string}} Item
  */
 
 /**
