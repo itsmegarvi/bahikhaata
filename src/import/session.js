@@ -7,7 +7,7 @@ import { verifyBalances } from './balance.js';
 import { planImport } from './dedupe.js';
 import { applyRules } from './rules.js';
 import { extractMerchant } from './merchant.js';
-import { findMergeCandidates } from './match.js';
+import { findMergeOffers } from './match.js';
 import { parseMatrix } from './tableParser.js';
 
 /** @typedef {import('./types.js').RawRow} RawRow */
@@ -20,7 +20,9 @@ import { parseMatrix } from './tableParser.js';
  * rebuilds, so user edits are keyed by it). `txn` carries planImport's refKey and the rule
  * result (categoryId/subcategoryId, type 'transfer' with originalType).
  * @typedef {{idx: number, txn: Txn & {refKey: string, categoryId?: string, subcategoryId?: string},
- *   merchant: string | null, vpa: string | null, merge: Expense | null}} PreviewRow
+ *   merchant: string | null, vpa: string | null, merge: Expense | null, mergeDefault: boolean}} PreviewRow
+ *   `merge` is the offered manual entry; `mergeDefault` is true only for an unambiguous offer
+ *   (one candidate each way), so only those are ticked by default.
  * @typedef {{empty: boolean, headerFound: boolean, totalRows: number, order: 'asc'|'desc',
  *   ok: boolean, closingMatches: boolean | null, firstDate: string | null, lastDate: string | null,
  *   rows: PreviewRow[], skipped: number, edge: PreviewRow[]}} PreviewModel
@@ -36,7 +38,9 @@ const FLAG_WORDS = {
   'both-amounts': 'Both debit and credit filled in',
   'bad-balance': 'Balance not readable',
   'balance-mismatch': "Balance doesn't add up here",
+  'possible-duplicate': 'Looks already imported',
 };
+const DUP = 'possible-duplicate';
 /** A pipeline flag in plain words. */
 export const flagWords = (flag) => FLAG_WORDS[flag] || flag;
 
@@ -54,9 +58,12 @@ export function isValidDate(s) {
  *   manual?: Expense[], rules?: Rule[], opening?: number | null}} input
  *   `override`: the rows came from a hand-made column mapping (headerFound is then false by design).
  *   `existing`: loadImportKeys output (own rows incl. tombstones). `manual`: own expenses for merge offers.
+ *   `imported`: own rows that carry a refKey (from earlier imports or merges, tombstones included);
+ *   a new row with the same date, amount and direction as one of them is flagged 'possible-duplicate'
+ *   (spec 7.3), e.g. the same statement imported before in another format.
  * @returns {Promise<PreviewModel>}
  */
-export async function buildPreview({ rows, headerFound, override = false, existing = [], manual = [], rules = [], opening = null }) {
+export async function buildPreview({ rows, headerFound, override = false, existing = [], manual = [], imported = [], rules = [], opening = null }) {
   const list = Array.isArray(rows) ? rows : [];
   const empty = list.length === 0 || (!headerFound && !override);
   const base = { empty, headerFound: Boolean(headerFound), totalRows: list.length, order: 'asc', ok: true,
@@ -80,11 +87,23 @@ export async function buildPreview({ rows, headerFound, override = false, existi
   const toRow = (t) => {
     const { idx, ...txn } = t;
     const { merchant, vpa } = extractMerchant(txn.details);
-    return { idx, txn: applyRules(txn, rules), merchant, vpa, merge: null };
+    return { idx, txn: applyRules(txn, rules), merchant, vpa, merge: null, mergeDefault: false };
   };
   const newRows = plan.toAdd.map(toRow);
-  const candidates = findMergeCandidates(newRows.map((r) => r.txn), Array.isArray(manual) ? manual : []);
-  for (const [i, e] of candidates) newRows[i].merge = e;
+  const offers = findMergeOffers(newRows.map((r) => r.txn), Array.isArray(manual) ? manual : []);
+  for (const [i, o] of offers) {
+    newRows[i].merge = o.expense;
+    newRows[i].mergeDefault = o.unique;
+  }
+  // Possible duplicates: same day, amount and statement direction as a row an earlier import (or
+  // merge) already saved. A stored transfer has lost its direction, so it matches either way.
+  const prior = (Array.isArray(imported) ? imported : []).filter((e) => e && typeof e.refKey === 'string' && e.refKey);
+  for (const r of newRows) {
+    const dir = r.txn.originalType ?? r.txn.type;
+    const dup = prior.some((e) => e.date === r.txn.date && e.amountPaise === r.txn.amountPaise
+      && (e.type === dir || e.type === 'transfer'));
+    if (dup && !r.txn.flags.includes(DUP)) r.txn.flags.push(DUP);
+  }
 
   // Statement-edge safeguard: a no-ref duplicate on the first or last date may be a different
   // transaction that the previous statement's occurrence numbering already used.
@@ -140,8 +159,10 @@ export function finalRows(model, { edits = new Map(), categories = [], includeEd
   const consider = (row, edgeRow) => {
     const e = edits.get(row.idx) || {};
     const t = row.txn;
-    const include = edgeRow ? includeEdge.has(row.idx) : !e.exclude;
-    const merge = Boolean(row.merge) && !edgeRow && e.merge !== false;
+    // A possible duplicate starts unticked ("include anyway"); other rows start included.
+    const dup = !edgeRow && t.flags.includes(DUP);
+    const include = edgeRow ? includeEdge.has(row.idx) : (e.exclude !== undefined ? !e.exclude : !dup);
+    const merge = Boolean(row.merge) && !edgeRow && (e.merge ?? row.mergeDefault) === true;
     const categoryId = merge ? row.merge.categoryId : e.categoryId ?? t.categoryId;
     const subcategoryId = merge ? undefined : e.categoryId !== undefined ? e.subcategoryId : (e.subcategoryId ?? t.subcategoryId);
     let type = t.type;
@@ -157,7 +178,7 @@ export function finalRows(model, { edits = new Map(), categories = [], includeEd
     if (uncategorised) problems.push('category');
     const notes = t.flags.map(flagWords);
     if (row.merge) notes.push('Possible match to an entry you added by hand');
-    items.push({ row, edge: edgeRow, include, merge, categoryId, subcategoryId, type, date, amountPaise, problems, notes, uncategorised });
+    items.push({ row, edge: edgeRow, dup, userExcluded: e.exclude === true, include, merge, categoryId, subcategoryId, type, date, amountPaise, problems, notes, uncategorised });
   };
   model.rows.forEach((r) => consider(r, false));
   model.edge.forEach((r) => consider(r, true));
@@ -167,7 +188,8 @@ export function finalRows(model, { edits = new Map(), categories = [], includeEd
   const totals = { rows: 0, expensePaise: 0, incomePaise: 0, review: 0, uncategorised: 0, blocked: 0, excluded: 0 };
   for (const it of items) {
     if (!it.include) {
-      if (!it.edge) totals.excluded++;
+      if (it.userExcluded) totals.excluded++;
+      if (it.dup) totals.review++; // a possible duplicate needs a look even while unticked
       continue;
     }
     // Totals describe every included row (transfers excluded); blocked rows are also counted apart.
@@ -188,6 +210,22 @@ export function finalRows(model, { edits = new Map(), categories = [], includeEd
     toAdd.push(out);
   }
   return { items, toAdd, merges, totals, canImport: totals.blocked === 0 && toAdd.length > 0 };
+}
+
+/**
+ * Did the data change between the preview the user confirmed (`a`) and a refreshed one (`b`, built
+ * from freshly loaded own expenses with the same edits)? Compares the rows to save (refKey and merge
+ * target), the skipped count, the merge offers and every row's flags. Each argument is
+ * {model: PreviewModel, out: ReturnType<typeof finalRows>}.
+ */
+export function previewDiffers(a, b) {
+  const sig = ({ model, out }) => JSON.stringify({
+    skipped: model.skipped,
+    add: out.toAdd.map((r, i) => [r.refKey, out.merges.get(i) ?? null]),
+    rows: model.rows.map((r) => [r.idx, r.txn.refKey, r.txn.flags, r.merge?.id ?? null, r.mergeDefault]),
+    edge: model.edge.map((r) => r.idx),
+  });
+  return sig(a) !== sig(b);
 }
 
 /* ---------------- file and matrix helpers ---------------- */

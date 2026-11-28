@@ -201,19 +201,26 @@ export async function updateExpense(hid, id, patch) {
   await fs.updateDoc(docRef(hid, 'expenses', id), { ...data, updatedAt: Date.now() });
 }
 
-// A manual expense is hard-deleted. An imported one keeps a tombstone (deleted: true plus
-// its refKey) so re-importing the same statement does not bring it back (spec 7.4).
-// A caller that already holds the row passes its `source` to skip the read. The write is then
-// queued synchronously, so an immediate restoreExpense (undo) is applied after it, in order.
-/** @param {string} hid @param {string} id @param {'manual'|'import'} [source] */
-export async function deleteExpense(hid, id, source) {
+// A row with a refKey (an imported row, or a manual entry merged with a statement row) keeps a
+// tombstone (deleted: true plus its refKey) so re-importing the same statement does not bring it
+// back (spec 7.4); any other expense is hard-deleted.
+// A caller that already holds the row passes it (or 'import' / 'manual' when it knows the row has
+// a refKey / has none) to skip the read. The write is then queued synchronously, so an immediate
+// restoreExpense (undo) is applied after it, in order.
+const keepsTombstone = (row) => Boolean(row) && (row.source === 'import' || (typeof row.refKey === 'string' && row.refKey !== ''));
+
+/** @param {string} hid @param {string} id @param {Expense | 'manual' | 'import'} [known] */
+export async function deleteExpense(hid, id, known) {
   requireDb();
   const ref = docRef(hid, 'expenses', id);
-  if (source === undefined) {
+  let tombstone;
+  if (known && typeof known === 'object') tombstone = keepsTombstone(known);
+  else if (known === 'import' || known === 'manual') tombstone = known === 'import';
+  else {
     const snap = await fs.getDoc(ref);
-    source = snap.exists() ? snap.data().source : 'manual';
+    tombstone = snap.exists() && keepsTombstone(snap.data());
   }
-  if (source === 'import') {
+  if (tombstone) {
     await fs.updateDoc(ref, { deleted: true, updatedAt: Date.now() });
   } else {
     await fs.deleteDoc(ref);
@@ -222,12 +229,13 @@ export async function deleteExpense(hid, id, source) {
 
 // Undo for deleteExpense. `row` is the expense as a listener delivered it (with its id). A
 // manual row is written back under the same id with its original owner, source and createdAt
-// (the rules still require ownerUid == the caller); an imported row loses its tombstone.
+// (the rules still require ownerUid == the caller); a tombstoned row (imported, or merged and so
+// carrying a refKey) loses its tombstone.
 /** @param {string} hid @param {Expense} row */
 export async function restoreExpense(hid, row) {
   requireDb();
   const ref = docRef(hid, 'expenses', row.id);
-  if (row.source === 'import') {
+  if (keepsTombstone(row)) {
     await fs.updateDoc(ref, { deleted: fs.deleteField(), updatedAt: Date.now() });
     return;
   }

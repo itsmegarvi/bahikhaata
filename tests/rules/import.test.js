@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import * as fs from 'firebase/firestore';
 import {
-  initDb, addExpense, deleteExpense, loadImportKeys, loadOwnExpenses, saveRule, loadRules, MAX_RULES,
+  initDb, addExpense, deleteExpense, restoreExpense, loadImportKeys, loadOwnExpenses, importKeysOf, saveRule, loadRules, MAX_RULES,
 } from '../../src/db.js';
 import { commitImport, ImportCommitError, BATCH_LIMIT } from '../../src/import/commit.js';
 import { planImport } from '../../src/import/dedupe.js';
-import { buildPreview, finalRows } from '../../src/import/session.js';
+import { buildPreview, finalRows, previewDiffers } from '../../src/import/session.js';
 
 const { doc, getDoc, getDocs, collection, setDoc, updateDoc, setLogLevel } = fs;
 const HID = 'h1';
@@ -189,23 +189,28 @@ describe('commitImport', () => {
   });
 
   test('a failure part-way reports how many rows were saved; a re-import completes the rest', async () => {
+    as('cy');
+    const cyShared = await addExpense(HID, { type: 'expense', amountPaise: 99, date: '2026-11-01', categoryId: 'c1', visibility: 'shared' }, 'cy');
     as('bob');
     const many = Array.from({ length: 500 }, (_, n) => txn(n, { amountPaise: 2000 + n }));
     const { toAdd } = await rows(many);
-    // Row 460 points at a merge target that does not exist: its batch (the second) fails.
-    const err = await commitImport(HID, 'bob', 'f.csv', toAdd, new Map([[460, 'missing-doc']])).catch((e) => e);
+    // Row 460 points at a merge target bob can read (cy's shared entry) but not write: the
+    // pre-check passes, and its batch (the second) fails.
+    const err = await commitImport(HID, 'bob', 'f.csv', toAdd, new Map([[460, cyShared]])).catch((e) => e);
     assert.ok(err instanceof ImportCommitError, String(err));
     assert.equal(err.saved, 450);
     assert.equal(err.total, 500);
     assert.match(err.message, /450 of 500/);
     assert.equal((await rawAll('households', HID, 'imports')).length, 0); // summary is written last
-    const saved = await rawAll('households', HID, 'expenses');
+    const bobs = async () => (await rawAll('households', HID, 'expenses')).filter((d) => d.ownerUid === 'bob');
+    const saved = await bobs();
     assert.equal(saved.length, 450);
     assert.ok(saved.every((d) => d.importId && d.refKey));
+    assert.ok(!('refKey' in (await rawDoc('households', HID, 'expenses', cyShared))));
     const rest = await rows(many, await loadImportKeys(HID, 'bob'));
     assert.equal(rest.toAdd.length, 50);
     await commitImport(HID, 'bob', 'f.csv', rest.toAdd, new Map());
-    assert.equal((await rawAll('households', HID, 'expenses')).length, 500);
+    assert.equal((await bobs()).length, 500);
   });
 
   test('rejects malformed rows before writing anything', async () => {
@@ -226,6 +231,81 @@ describe('commitImport', () => {
     assert.ok(err instanceof ImportCommitError);
     assert.equal(err.saved, 0);
     assert.ok(!('refKey' in (await rawDoc('households', HID, 'expenses', bobId))));
+  });
+});
+
+describe('review fixes', () => {
+  const manualExp = { type: 'expense', amountPaise: 1002, date: '2026-11-03', categoryId: 'food', note: 'lunch', visibility: 'private' };
+
+  test('deleting a merged manual row keeps a tombstone; re-import adds 0; undo restores it', async () => {
+    as('bob');
+    const manualId = await addExpense(HID, manualExp, 'bob');
+    const { toAdd } = await rows([txn(1), txn(2)]);
+    await commitImport(HID, 'bob', 'nov.pdf', toAdd, new Map([[1, manualId]]));
+    const row = { id: manualId, ...(await rawDoc('households', HID, 'expenses', manualId)) };
+    assert.equal(row.source, 'manual');
+    await deleteExpense(HID, manualId, row); // as the Recent list does (passes the row)
+    const t = await rawDoc('households', HID, 'expenses', manualId);
+    assert.equal(t.deleted, true);
+    assert.equal(t.refKey, toAdd[1].refKey);
+    const again = await rows([txn(1), txn(2)], await loadImportKeys(HID, 'bob'));
+    assert.equal(again.toAdd.length, 0);
+    await restoreExpense(HID, row);
+    const back = await rawDoc('households', HID, 'expenses', manualId);
+    assert.ok(!('deleted' in back));
+    assert.equal(back.note, 'lunch');
+  });
+
+  test('deleteExpense without a hint reads the doc and tombstones a merged row too', async () => {
+    as('bob');
+    const manualId = await addExpense(HID, manualExp, 'bob');
+    const { toAdd } = await rows([txn(2)]);
+    await commitImport(HID, 'bob', 'nov.pdf', toAdd, new Map([[0, manualId]]));
+    await deleteExpense(HID, manualId);
+    assert.equal((await rawDoc('households', HID, 'expenses', manualId)).deleted, true);
+    // A plain manual row is still hard-deleted.
+    const plain = await addExpense(HID, { ...manualExp, amountPaise: 777 }, 'bob');
+    await deleteExpense(HID, plain);
+    assert.equal(await rawDoc('households', HID, 'expenses', plain), undefined);
+  });
+
+  test('commitImport refuses to merge into a manual entry that is already linked to an import', async () => {
+    as('bob');
+    const manualId = await addExpense(HID, manualExp, 'bob');
+    const first = await rows([txn(2)]);
+    await commitImport(HID, 'bob', 'a.pdf', first.toAdd, new Map([[0, manualId]]));
+    const second = await rows([txn(2, { ref: 'OTHER1' })]);
+    await assert.rejects(commitImport(HID, 'bob', 'b.csv', second.toAdd, new Map([[0, manualId]])), /already linked/);
+    assert.equal((await rawDoc('households', HID, 'expenses', manualId)).refKey, first.toAdd[0].refKey);
+    assert.equal((await rawAll('households', HID, 'expenses')).length, 1);
+    assert.equal((await rawAll('households', HID, 'imports')).length, 1);
+  });
+
+  test('stale preview: refreshing before the second commit finds the change and adds nothing', async () => {
+    as('bob');
+    const rawRows = [
+      { date: '01-11-2026', details: 'UPI/DR/111111111111/ZOMATO/SBIN/z@okaxis', debit: '250.00', credit: '', balance: '9,750.00', ref: '', page: 1 },
+      { date: '02-11-2026', details: 'SALARY', debit: '', credit: '1,000.00', balance: '10,750.00', ref: '', page: 1 },
+    ];
+    const categories = [{ id: 'c1', name: 'Other', kind: 'expense' }, { id: 'inc', name: 'Income', kind: 'income' }];
+    const preview = async () => {
+      const own = await loadOwnExpenses(HID, 'bob');
+      const model = await buildPreview({
+        rows: rawRows, headerFound: true, existing: importKeysOf(own),
+        manual: own.filter((r) => r.source === 'manual' && !r.deleted), imported: own.filter((r) => r.refKey),
+      });
+      const edits = new Map(model.rows.map((r) => [r.idx, { categoryId: r.txn.type === 'income' ? 'inc' : 'c1' }]));
+      return { model, out: finalRows(model, { edits, categories }) };
+    };
+    const a = await preview(); // tab 1
+    const b = await preview(); // tab 2, opened at the same time
+    assert.equal(previewDiffers(a, b), false);
+    await commitImport(HID, 'bob', 'x.pdf', a.out.toAdd, a.out.merges);
+    // Tab 2 taps Import: the view refreshes first and compares.
+    const fresh = await preview();
+    assert.equal(previewDiffers(b, fresh), true);
+    assert.equal(fresh.out.toAdd.length, 0);
+    assert.equal((await rawAll('households', HID, 'expenses')).length, 2);
   });
 });
 

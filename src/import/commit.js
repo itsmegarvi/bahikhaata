@@ -64,6 +64,21 @@ export async function commitImport(hid, uid, fileName, toAdd, merges = new Map()
 
   const col = (name) => fs.collection(db, 'households', hid, name);
   const importId = fs.doc(col('imports')).id;
+
+  // Never overwrite another import's key: a merge target that is already linked (it gained a
+  // refKey since the preview, e.g. from another tab) stops the import before anything is written.
+  // A missing target is left to the batch, which then fails and is reported like any write error.
+  let targets;
+  try {
+    targets = await Promise.all([...merges].map(async ([i, id]) => [i, await fs.getDoc(fs.doc(db, 'households', hid, 'expenses', id))]));
+  } catch (e) {
+    throw new ImportCommitError(0, rows.length, e);
+  }
+  for (const [i, snap] of targets) {
+    if (snap.exists() && snap.data().refKey) {
+      throw new Error(`Row ${i + 1}: the entry it would be linked to is already linked to an import. Nothing was saved; refresh the preview and try again.`);
+    }
+  }
   let defaultVisibility = 'private';
   if (rows.some((r, i) => !merges.has(i) && !r.visibility)) {
     try {

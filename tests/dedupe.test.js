@@ -244,3 +244,41 @@ test('refKeyFor uses originalType over type', async () => {
   const t = MIXED[1];
   assert.equal(await refKeyFor({ ...t, type: 'transfer', originalType: 'expense' }, 0), await refKeyFor(t, 0));
 });
+
+// Task 14 review: a PDF line wrap must not change the key (cross-format overlap, spec 7.4).
+test('refKeyFor: PDF-wrapped and CSV text of the same row give the same key (no ref)', async () => {
+  const pdf = txn('2026-11-03', 500000, 'TO TRANSFER-UPI/DR/622222222222/CRED C LUB/AXIS/cred.club@axisb/card bill');
+  const csv = txn('2026-11-03', 500000, 'TO TRANSFER-UPI/DR/622222222222/CRED CLUB/AXIS/cred.club@axisb/card bill');
+  assert.equal(await refKeyFor(pdf, 0), await refKeyFor(csv, 0));
+  // Punctuation is kept: a different character still gives a different key.
+  assert.notEqual(await refKeyFor(pdf, 0), await refKeyFor({ ...csv, details: csv.details.replace('/AXIS/', '-AXIS/') }, 0));
+});
+
+test('refKeyFor: a ref wrapped over two PDF lines keys like the CSV ref', async () => {
+  const pdf = txn('2026-11-05', 200000, 'TRANSFER TO 4897 691162093', { ref: 'TRANSFER TO 4897 691162093' });
+  const csv = txn('2026-11-05', 200000, 'TRANSFER TO 4897691162093', { ref: 'TRANSFER TO 4897691162093' });
+  assert.equal(await refKeyFor(pdf, 0), await refKeyFor(csv, 0));
+  assert.equal(await refKeyFor({ ...pdf, ref: 'N1 23' }, 0), await refKeyFor({ ...pdf, ref: 'N123' }, 0));
+});
+
+test('a PDF import then the overlapping CSV of the same statement adds nothing', async () => {
+  const pdf = [
+    txn('2026-11-03', 500000, 'UPI/DR/622222222222/CRED C LUB/AXIS'),
+    txn('2026-11-05', 200000, 'TRANSFER TO 4897 691162093', { ref: 'IMPS 1234 5678' }),
+    txn('2026-11-06', 5000, 'UPI TEA ST ALL'),
+    txn('2026-11-06', 5000, 'UPI TEA STALL'),
+  ];
+  const csv = [
+    txn('2026-11-03', 500000, 'UPI/DR/622222222222/CRED CLUB/AXIS'),
+    txn('2026-11-05', 200000, 'TRANSFER TO 4897691162093', { ref: 'IMPS 12345678' }),
+    txn('2026-11-06', 5000, 'UPI TEA STALL'),
+    txn('2026-11-06', 5000, 'UPI TEA STALL'),
+  ];
+  const first = await planImport(pdf, []);
+  assert.equal(first.toAdd.length, 4);
+  // The two same-day tea rows still get distinct occurrence numbers within one import.
+  assert.equal(new Set(keysOf(first)).size, 4);
+  const second = await planImport(csv, first.toAdd.map((t) => ({ refKey: t.refKey })));
+  assert.equal(second.toAdd.length, 0);
+  assert.equal(second.skipped, 4);
+});

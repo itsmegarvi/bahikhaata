@@ -42,12 +42,22 @@ await pdf('next.pdf', { rows: NEXT });
 // Unrecognised header labels: no table is found, so the mapping screen and diagnostic show.
 await pdf('notable.pdf', { rows: ROWS, labels: { date: 'When', details: 'What', ref: 'Code', debit: 'Out', credit: 'In', balance: 'Left' } });
 
+// Two Rs 250 debits a day apart: with one manual Rs 250 entry the merge offer is ambiguous.
+await pdf('competing.pdf', { rows: [
+  { date: '01-11-2026', details: 'TO TRANSFER-UPI/DR/691111111111/ZOMATO LTD/YESB/zomato@ybl/food', debit: '250.00', balance: '9,750.00' },
+  { date: '02-11-2026', details: 'TO TRANSFER-UPI/DR/692222222222/SWIGGY/HDFC/swiggy@hdfcbank/order', debit: '250.00', balance: '9,500.00' },
+] });
+
 // CSV and XLSX exports of the same statement (the XLSX has real date cells).
 const header = ['Txn Date', 'Description', 'Ref No./Cheque No.', 'Debit', 'Credit', 'Balance'];
 const csvCell = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const csv = [header, ...ROWS.map((r) => [r.date.replace(/-/g, '/'), r.details, r.ref || '', r.debit || '', r.credit || '', r.balance])]
   .map((r) => r.map(csvCell).join(',')).join('\n');
 writeFileSync(new URL('statement.csv', out), `Account Statement\nAccount Number,00000012345678\n\n${csv}\n`);
+// The same statement where the bank worded the 06-11 narration differently: its key differs, so
+// after normal.pdf it shows as a possible duplicate instead of being skipped.
+const variant = csv.replace('TO TRANSFER-UPI/DR/644444444444/BHARAT PETROLEUM/ICIC/bpcl@icici/fuel', 'POS BPCL FUEL STATION');
+writeFileSync(new URL('variant.csv', out), `${variant}\n`);
 
 const num = (s) => (s ? Number(s.replace(/,/g, '')) : '');
 const date = (s) => { const [d, m, y] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };

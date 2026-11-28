@@ -75,7 +75,7 @@ export function mountExpenses(session, { onEdit, onRows, onDeleted }) {
 
   function remove(row) {
     // Not awaited (see reportError); the row leaves the list from the local cache at once.
-    deleteExpense(hid, row.id, row.source).catch(reportError('Could not delete'));
+    deleteExpense(hid, row.id, row).catch(reportError('Could not delete'));
     onDeleted?.(row.id);
     toast(`Deleted ${formatRupees(row.amountPaise)}`, {
       label: 'Undo',

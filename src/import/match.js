@@ -62,3 +62,33 @@ export function findMergeCandidates(txns, manual) {
   }
   return result;
 }
+
+/**
+ * findMergeCandidates' pairing plus whether the offer is unambiguous: `unique` is true only when the
+ * row had exactly one eligible manual entry AND that manual entry had exactly one eligible row
+ * (same amount, matching direction, within 3 days). The preview ticks only unique offers.
+ * @param {(Txn & {refKey: string})[]} txns
+ * @param {Expense[]} manual
+ * @returns {Map<number, {expense: Expense, unique: boolean}>} txn index -> offer
+ */
+export function findMergeOffers(txns, manual) {
+  const pairs = findMergeCandidates(txns, manual);
+  const offers = new Map();
+  if (!pairs.size) return offers;
+  const perRow = new Map();
+  const perManual = new Map();
+  txns.forEach((t, i) => {
+    const tDay = dayNumber(t.date);
+    if (tDay === null) return;
+    for (const e of manual) {
+      if (!eligible(e) || e.amountPaise !== t.amountPaise) continue;
+      if (e.type !== (t.originalType ?? t.type) && e.type !== t.type) continue;
+      const day = dayNumber(e.date);
+      if (day === null || Math.abs(day - tDay) > WINDOW_DAYS) continue;
+      perRow.set(i, (perRow.get(i) || 0) + 1);
+      perManual.set(e, (perManual.get(e) || 0) + 1);
+    }
+  });
+  for (const [i, e] of pairs) offers.set(i, { expense: e, unique: perRow.get(i) === 1 && perManual.get(e) === 1 });
+  return offers;
+}

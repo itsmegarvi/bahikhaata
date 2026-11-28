@@ -114,3 +114,24 @@ test('rule re-typed rows: match on the statement direction, or on the current ty
   assert.equal(findMergeCandidates(retyped, [man('t', '2025-02-01', 25000, { type: 'transfer' })]).size, 1);
   assert.equal(findMergeCandidates(retyped, [man('i', '2025-02-01', 25000, { type: 'income' })]).size, 0);
 });
+
+// Task 14 review: the preview ticks a merge offer only when it is unambiguous.
+import { findMergeOffers } from '../src/import/match.js';
+
+test('findMergeOffers: unique only when one row and one manual entry pair up', () => {
+  const t = (date, amountPaise = 25000) => ({ date, details: 'X', type: 'expense', amountPaise, balancePaise: null, ref: null, flags: [], refKey: date });
+  const m = (id, date, amountPaise = 25000) => ({ id, source: 'manual', type: 'expense', amountPaise, date, categoryId: 'c', createdAt: 1 });
+  const one = findMergeOffers([t('2026-11-01')], [m('a', '2026-11-02')]);
+  assert.deepEqual([...one].map(([i, o]) => [i, o.expense.id, o.unique]), [[0, 'a', true]]);
+  // Two rows compete for one manual entry: the pairing exists, but it is not unique.
+  const rows2 = findMergeOffers([t('2026-11-01'), t('2026-11-02')], [m('a', '2026-11-02')]);
+  assert.deepEqual([...rows2].map(([i, o]) => [i, o.expense.id, o.unique]), [[1, 'a', false]]);
+  // Two manual entries compete for one row.
+  const man2 = findMergeOffers([t('2026-11-01')], [m('a', '2026-11-01'), m('b', '2026-11-03')]);
+  assert.deepEqual([...man2].map(([i, o]) => [i, o.expense.id, o.unique]), [[0, 'a', false]]);
+  // Out-of-window or other-amount entries do not count as competitors.
+  const far = findMergeOffers([t('2026-11-01')], [m('a', '2026-11-01'), m('b', '2026-11-09'), m('c', '2026-11-01', 999)]);
+  assert.equal(far.get(0).unique, true);
+  // The original Map<index, Expense> API is unchanged.
+  assert.equal(findMergeCandidates([t('2026-11-01')], [m('a', '2026-11-02')]).get(0).id, 'a');
+});

@@ -17,7 +17,7 @@ import { layoutDiagnostic } from '../import/diagnostic.js';
 import { loadSheetJs, matricesFromFile } from '../import/sheet.js';
 import { commitImport } from '../import/commit.js';
 import {
-  buildPreview, defaultCategoryFor, fileKind, finalRows, matrixWithMapping, parseSheets, ruleFromRow,
+  buildPreview, defaultCategoryFor, fileKind, finalRows, matrixWithMapping, parseSheets, previewDiffers, ruleFromRow,
 } from '../import/session.js';
 
 const COLS = [['date', 'Date'], ['details', 'Details'], ['debit', 'Debit'], ['credit', 'Credit'], ['balance', 'Balance'], ['ref', 'Ref']];
@@ -62,7 +62,7 @@ export function mountImport(session) {
   const st = {
     run: 0, // bumps on every new file, so a slow earlier parse cannot overwrite a newer one
     fileName: '', kind: null, items: null, matrices: null, parsed: null, model: null, out: null,
-    edits: new Map(), includeEdge: new Set(), opening: null, rules: [], own: [],
+    edits: new Map(), includeEdge: new Set(), opening: null, rules: [], own: [], notice: '',
     categories: [], subcategories: [], visibility: 'private', committing: false,
     pdfMap: {}, pdfCol: 'date', sheetMap: {}, sheetIndex: 0, pwResolve: null,
   };
@@ -110,7 +110,7 @@ export function mountImport(session) {
 
   function reset() {
     if (st.pwResolve) finishPassword(null);
-    Object.assign(st, { kind: null, items: null, matrices: null, parsed: null, model: null, out: null,
+    Object.assign(st, { notice: '', kind: null, items: null, matrices: null, parsed: null, model: null, out: null,
       edits: new Map(), includeEdge: new Set(), opening: null, pdfMap: {}, sheetMap: {}, sheetIndex: 0 });
     el.map.innerHTML = '';
     el.preview.innerHTML = '';
@@ -166,14 +166,17 @@ export function mountImport(session) {
 
   const biggestSheet = (ms) => ms.reduce((best, m, i) => (m.length > (ms[best]?.length ?? -1) ? i : best), 0);
 
+  const buildModel = () => buildPreview({
+    ...st.parsed,
+    existing: importKeysOf(st.own),
+    manual: st.own.filter((r) => r.source === 'manual' && !r.deleted),
+    imported: st.own.filter((r) => r.refKey),
+    rules: st.rules,
+    opening: st.opening,
+  });
+
   async function rebuild(run = st.run) {
-    const model = await buildPreview({
-      ...st.parsed,
-      existing: importKeysOf(st.own),
-      manual: st.own.filter((r) => r.source === 'manual' && !r.deleted),
-      rules: st.rules,
-      opening: st.opening,
-    });
+    const model = await buildModel();
     if (run !== st.run) return;
     st.model = model;
     if (model.empty) { status(''); renderMapping(); return; }
@@ -329,7 +332,8 @@ export function mountImport(session) {
         ctrls += `<label class="tiny">Amount ₹ <input class="imp-amount" inputmode="decimal" data-act="amount" value="${it.amountPaise > 0 ? esc((it.amountPaise / 100).toFixed(2)) : ''}"${it.problems.includes('amount') ? ' aria-invalid="true"' : ''}></label>`;
       }
     }
-    if (!it.edge) ctrls += `<label class="imp-check"><input type="checkbox" data-act="exclude"${it.include ? '' : ' checked'}> Skip this row</label>`;
+    if (it.dup) ctrls += `<label class="imp-check"><input type="checkbox" data-act="include"${it.include ? ' checked' : ''}> Include anyway</label>`;
+    else if (!it.edge) ctrls += `<label class="imp-check"><input type="checkbox" data-act="exclude"${it.include ? '' : ' checked'}> Skip this row</label>`;
     let rule = '';
     if (it.include && !it.merge && cat && !cat.archived) {
       const match = row.merchant || row.vpa;
@@ -369,6 +373,7 @@ export function mountImport(session) {
       ? `<p class="error">${totals.blocked} row${totals.blocked === 1 ? '' : 's'} can't be imported yet${totals.uncategorised ? ` (${totals.uncategorised} uncategorised)` : ''}.</p>` : '';
     const n = st.out.toAdd.length;
     return `<div class="card imp-summary">
+      ${st.notice ? `<p class="error imp-notice" role="alert">${esc(st.notice)}</p>` : ''}
       <h3>${esc(st.fileName)}</h3>
       <p>${esc(parts.join(' · '))}</p>
       <p class="tiny muted">${m.totalRows} rows in the file · ${m.skipped} already imported (skipped) · ${totals.excluded} skipped by you · ${esc(order)}${m.firstDate ? ` · ${esc(m.firstDate)} to ${esc(m.lastDate)}` : ''}</p>
@@ -430,6 +435,7 @@ export function mountImport(session) {
     else if (act === 'date') setEdit(idx, { date: ev.target.value || '' });
     else if (act === 'amount') setEdit(idx, { amountPaise: parseAmount(ev.target.value)?.paise ?? 0 });
     else if (act === 'exclude') setEdit(idx, { exclude: ev.target.checked });
+    else if (act === 'include') setEdit(idx, { exclude: !ev.target.checked });
     else if (act === 'merge') setEdit(idx, { merge: ev.target.checked });
     else if (act === 'edge') { if (ev.target.checked) st.includeEdge.add(idx); else st.includeEdge.delete(idx); }
     else if (act === 'ruletext') { setEdit(idx, { ruleText: ev.target.value }); return; }
@@ -497,8 +503,33 @@ export function mountImport(session) {
     if (st.committing || !st.out?.canImport) return;
     if (!navigator.onLine) { toast('Connect to the internet to import (the rows are saved to your household).'); return; }
     st.committing = true;
+    st.notice = '';
     $('#impSummary').innerHTML = summaryHtml();
-    const { toAdd, merges } = st.out;
+    // Refresh first: another tab or device may have imported this statement, linked a manual
+    // entry, or added one since the preview was built. If anything the user confirmed changed,
+    // show the new preview and ask again instead of saving.
+    const confirmed = { model: st.model, out: st.out };
+    let fresh;
+    try {
+      st.own = await loadOwnExpenses(hid, uid);
+      const model = await buildModel();
+      fresh = { model, out: finalRows(model, { edits: st.edits, categories: st.categories, includeEdge: st.includeEdge }) };
+    } catch (e) {
+      st.committing = false;
+      toast(`Could not check for changes before importing (${e?.code || e?.name || 'error'})`);
+      renderPreview();
+      return;
+    }
+    if (previewDiffers(confirmed, fresh)) {
+      st.committing = false;
+      st.model = fresh.model;
+      st.notice = 'The data changed while you were reviewing (rows were imported or entries changed elsewhere). Please check the preview and confirm again.';
+      if (st.model.empty) { renderMapping(); return; }
+      renderPreview();
+      el.preview.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const { toAdd, merges } = fresh.out;
     try {
       await commitImport(hid, uid, st.fileName, toAdd, merges, { rowCount: st.model.totalRows, skippedDuplicates: st.model.skipped });
       const added = toAdd.length - merges.size;

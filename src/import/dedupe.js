@@ -5,14 +5,16 @@
 //                     `ref|<ref>|<date>|<amountPaise>|<type>|<occurrence>` (occurrence >= 1)
 //   without a ref:    `noref|<date>|<amountPaise>|<type>|<details>|<occurrence>`
 // where <type> is `txn.originalType ?? txn.type` (the statement direction, so a transfer rule
-// never changes a key), <ref> is trimmed, <details> is lower-cased, whitespace-collapsed and trimmed, and an
-// empty/blank ref counts as no ref. Occurrence is 0-based and numbered in CHRONOLOGICAL order
+// never changes a key), <ref> has ALL whitespace removed, <details> is lower-cased with ALL whitespace
+// removed (punctuation kept), and an empty/blank ref counts as no ref. Removing every space makes a PDF
+// line wrap ("CRED C LUB", "4897 691162093") key the same as the CSV/XLS text ("CRED CLUB"). Occurrence is 0-based and numbered in CHRONOLOGICAL order
 // among rows of one import sharing the same group key (see planImport).
 
 /** @typedef {import('./types.js').Txn} Txn */
 
 function normRef(ref) {
-  return typeof ref === 'string' && ref.trim() ? ref.trim() : null;
+  const r = typeof ref === 'string' ? ref.replace(/\s+/g, '') : '';
+  return r || null;
 }
 
 /** The statement's debit/credit direction, immune to transfer rules (see rules.js). */
@@ -21,7 +23,7 @@ function keyType(txn) {
 }
 
 function normDetails(details) {
-  return String(details ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return String(details ?? '').replace(/\s+/g, '').toLowerCase();
 }
 
 /** The canonical string hashed into a refKey (format documented at the top of this file). */

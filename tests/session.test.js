@@ -4,6 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildPreview, finalRows, flagWords, defaultCategoryFor, ruleFromRow, fileKind, matrixWithMapping, parseSheets,
+  previewDiffers,
 } from '../src/import/session.js';
 import { planImport } from '../src/import/dedupe.js';
 import { normaliseRows } from '../src/import/normalise.js';
@@ -111,10 +112,11 @@ describe('buildPreview', () => {
     assert.equal(inc.toAdd[0].refKey, m.edge[0].txn.refKey);
   });
 
-  test('merge candidate defaults to merged; unticking imports it as a new row', async () => {
+  test('a unique merge offer (one row, one manual entry) defaults to merged; unticking imports it as a new row', async () => {
     const manual = [{ id: 'm1', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-10-30', categoryId: 'food', createdAt: 1 }];
     const m = await buildPreview({ rows: ROWS, headerFound: true, manual });
     assert.equal(m.rows[0].merge.id, 'm1');
+    assert.equal(m.rows[0].mergeDefault, true);
     const edits = new Map(m.rows.map((r) => [r.idx, { categoryId: r.txn.type === 'income' ? 'inc' : 'other' }]));
     const a = finalRows(m, { categories: CATS, edits });
     assert.equal(a.toAdd.length, 4);
@@ -124,6 +126,72 @@ describe('buildPreview', () => {
     const b = finalRows(m, { categories: CATS, edits });
     assert.equal(b.merges.size, 0);
     assert.equal(b.toAdd[0].categoryId, 'food');
+  });
+
+  test('two competing rows for one manual entry: the offer is shown but not ticked', async () => {
+    const rows = [
+      raw('01-11-2026', 'UPI/DR/111111111111/ZOMATO/SBIN/z@okaxis', '250.00', '', ''),
+      raw('02-11-2026', 'UPI/DR/222222222222/SWIGGY/HDFC/s@hdfc', '250.00', '', ''),
+    ];
+    const manual = [{ id: 'm1', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-11-02', categoryId: 'food', createdAt: 1 }];
+    const m = await buildPreview({ rows, headerFound: true, manual });
+    const offered = m.rows.filter((r) => r.merge);
+    assert.equal(offered.length, 1);
+    assert.equal(offered[0].mergeDefault, false);
+    const edits = new Map(m.rows.map((r) => [r.idx, { categoryId: 'other' }]));
+    const out = finalRows(m, { categories: CATS, edits });
+    assert.equal(out.merges.size, 0);
+    assert.equal(out.toAdd.length, 2); // both rows are new until the user ticks the offer
+    assert.match(out.items.find((i) => i.row.merge).notes.join(' '), /match/i);
+    edits.set(offered[0].idx, { categoryId: 'other', merge: true });
+    assert.deepEqual([...finalRows(m, { categories: CATS, edits }).merges.values()], ['m1']);
+  });
+
+  test('two competing manual entries for one row: the offer is shown but not ticked', async () => {
+    const manual = [
+      { id: 'm1', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food', createdAt: 1 },
+      { id: 'm2', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-11-02', categoryId: 'food', createdAt: 2 },
+    ];
+    const m = await buildPreview({ rows: ROWS, headerFound: true, manual });
+    assert.equal(m.rows[0].merge.id, 'm1');
+    assert.equal(m.rows[0].mergeDefault, false);
+    const out = finalRows(m, { categories: CATS, edits: new Map([[0, { categoryId: 'food' }]]) });
+    assert.equal(out.merges.size, 0);
+    assert.equal(out.items[0].merge, false);
+  });
+
+  test('possible duplicate: same date, amount and direction as a row from an earlier import', async () => {
+    // e.g. the same statement imported before as a CSV whose narration differs from this PDF.
+    const imported = [{ id: 'x1', source: 'import', refKey: 'k-old', importId: 'imp-old', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food' }];
+    const m = await buildPreview({ rows: ROWS, headerFound: true, imported });
+    assert.deepEqual(m.rows[0].txn.flags, ['possible-duplicate']);
+    assert.deepEqual(m.rows.slice(1).map((r) => r.txn.flags), [[], [], []]);
+    assert.equal(flagWords('possible-duplicate'), 'Looks already imported');
+    const edits = new Map(m.rows.map((r) => [r.idx, { categoryId: r.txn.type === 'income' ? 'inc' : 'other' }]));
+    let out = finalRows(m, { categories: CATS, edits });
+    assert.equal(out.items[0].include, false); // unchecked by default
+    assert.deepEqual(out.items[0].problems, []); // not blocked
+    assert.equal(out.totals.review, 1); // counted as needing review even while unticked
+    assert.equal(out.totals.excluded, 0); // not "skipped by you"
+    assert.equal(out.toAdd.length, 3);
+    assert.equal(out.canImport, true);
+    edits.set(0, { categoryId: 'food', exclude: false }); // "include anyway"
+    out = finalRows(m, { categories: CATS, edits });
+    assert.equal(out.toAdd.length, 4);
+    assert.equal(out.totals.review, 1);
+  });
+
+  test('a transfer from an earlier import still matches on the statement direction', async () => {
+    const imported = [{ id: 'x1', source: 'import', refKey: 'k', importId: 'i', type: 'transfer', amountPaise: 500000, date: '2026-11-03', categoryId: 'tr' }];
+    const m = await buildPreview({ rows: ROWS, headerFound: true, imported });
+    assert.deepEqual(m.rows.map((r) => r.txn.flags.includes('possible-duplicate')), [false, false, true, false]);
+  });
+
+  test('a row matching only an unlinked manual entry stays on the merge path, not flagged', async () => {
+    const manual = [{ id: 'm1', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food', createdAt: 1 }];
+    const m = await buildPreview({ rows: ROWS, headerFound: true, manual, imported: [] });
+    assert.equal(m.rows[0].merge.id, 'm1');
+    assert.deepEqual(m.rows[0].txn.flags, []);
   });
 
   test('bad-date and zero-amount rows block import until fixed or excluded', async () => {
@@ -172,6 +240,38 @@ describe('buildPreview', () => {
     const m = await buildPreview({ rows: [ROWS[1]], headerFound: true });
     const [row] = finalRows(m, { categories: CATS, edits: new Map([[0, { categoryId: 'inc' }]]) }).toAdd;
     assert.equal(row.merchant, 'NEFT SALARY ACME');
+  });
+});
+
+describe('previewDiffers', () => {
+  const snap = async (input, edits = new Map()) => {
+    const model = await buildPreview({ rows: ROWS, headerFound: true, ...input });
+    return { model, out: finalRows(model, { categories: CATS, edits }) };
+  };
+  const manual = [{ id: 'm1', source: 'manual', type: 'expense', amountPaise: 25000, date: '2026-11-01', categoryId: 'food', createdAt: 1 }];
+
+  test('the same inputs do not differ', async () => {
+    assert.equal(previewDiffers(await snap({ manual }), await snap({ manual })), false);
+  });
+
+  test('rows imported meanwhile (skipped count and toAdd change) differ', async () => {
+    const a = await snap({});
+    const existing = a.model.rows.map((r) => ({ refKey: r.txn.refKey }));
+    assert.equal(previewDiffers(a, await snap({ existing })), true);
+    assert.equal(previewDiffers(a, await snap({ existing: existing.slice(0, 1) })), true);
+  });
+
+  test('a new merge offer, a changed merge target or a new flag differ', async () => {
+    const a = await snap({});
+    assert.equal(previewDiffers(a, await snap({ manual })), true);
+    assert.equal(previewDiffers(await snap({ manual }), await snap({ manual: [{ ...manual[0], id: 'm2' }] })), true);
+    const imported = [{ id: 'x', source: 'import', refKey: 'k', importId: 'i', type: 'expense', amountPaise: 40000, date: '2026-11-05', categoryId: 'food' }];
+    assert.equal(previewDiffers(a, await snap({ imported })), true);
+  });
+
+  test('a manual entry that got linked meanwhile (no longer offered) differs', async () => {
+    const linked = [{ ...manual[0], refKey: 'from-another-import' }];
+    assert.equal(previewDiffers(await snap({ manual }), await snap({ manual: linked })), true);
   });
 });
 
