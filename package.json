@@ -1,15 +1,17 @@
 {
   "name": "spendmark",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "test:rules": "firebase emulators:exec --project demo-spendmark --only firestore \"node --test --test-concurrency=1 tests/rules/*.test.js\"",
-    "vendor:firebase": "node scripts/vendor-firebase.mjs"
+    "vendor:firebase": "node scripts/vendor-firebase.mjs",
+    "vendor:chartjs": "node scripts/vendor-chartjs.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
+    "chart.js": "4.5.1",
     "firebase": "13.3.0",
     "firebase-tools": "15.36.0"
   }

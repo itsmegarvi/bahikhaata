@@ -4,10 +4,11 @@ import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } f
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
 import { ensureHousehold, initDb, seedStarterCategories } from './db.js';
 import { emulatorSetup, isEmulatorMode } from './emulator.js';
+import { mountDashboard } from './views/dashboard.js';
 import { mountEntry } from './views/entry.js';
 import { mountExpenses } from './views/expenses.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewApp'];
 
@@ -29,6 +30,7 @@ function showView(id) {
 function showTab(name) {
   if (!TABS.includes(name)) name = 'add';
   if (name === 'add') addScreen?.focus();
+  dashboard?.setActive(name === 'dashboard'); // its listeners run only while the tab shows
   for (const s of document.querySelectorAll('[data-screen]')) {
     s.classList.toggle('hidden', s.dataset.screen !== name);
   }
@@ -103,6 +105,15 @@ function unmountAddScreen() {
   addScreen = null;
 }
 
+/* ---------------- Dashboard ---------------- */
+
+let dashboard = null; // { setActive, unmount } while signed in
+
+function unmountDashboard() {
+  dashboard?.unmount();
+  dashboard = null;
+}
+
 /* ---------------- signed-in flow ---------------- */
 
 function renderSettings() {
@@ -138,6 +149,8 @@ async function enterApp(user) {
   renderSettings();
   unmountAddScreen();
   addScreen = mountAddScreen();
+  unmountDashboard();
+  dashboard = mountDashboard(session);
   showView('viewApp');
   showTab(location.hash.slice(1)); // after showView, so the amount field can take focus
 }
@@ -207,6 +220,7 @@ function start() {
 
   onUser((user) => {
     unmountAddScreen();
+    unmountDashboard();
     session.user = user;
     session.hid = null;
     session.role = null;

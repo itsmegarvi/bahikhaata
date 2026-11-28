@@ -1,6 +1,6 @@
 // Spendmark service worker: precaches the app shell and the vendored libraries so the
 // app opens offline. Bump CACHE whenever any file below changes so installed copies update.
-const CACHE = 'spendmark-v0.2.0';
+const CACHE = 'spendmark-v0.3.0';
 const SHELL = [
   './',
   'index.html',
@@ -15,13 +15,17 @@ const SHELL = [
   'src/dates.js',
   'src/emulator.js',
   'src/expense-form.js',
+  'src/aggregate.js',
+  'src/charts.js',
   'src/ui.js',
+  'src/views/dashboard.js',
   'src/views/entry.js',
   'src/views/expenses.js',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
+  'vendor/chartjs/4.5.1/chart.umd.min.js',
   'vendor/firebase/13.3.0/firebase-app.js',
   'vendor/firebase/13.3.0/firebase-auth.js',
   'vendor/firebase/13.3.0/firebase-firestore.js',

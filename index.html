@@ -93,7 +93,38 @@
 
       <section class="screen hidden" data-screen="dashboard" aria-labelledby="dashTitle">
         <h2 id="dashTitle">Dashboard</h2>
-        <div class="card placeholder"><p class="muted">Weekly, monthly and yearly totals arrive in a later update.</p></div>
+        <div id="dashScope" class="seg" role="group" aria-label="Whose expenses">
+          <button type="button" data-scope="mine" aria-pressed="true">Mine</button>
+          <button type="button" data-scope="shared" aria-pressed="false">Household shared</button>
+        </div>
+        <div id="dashKind" class="seg" role="group" aria-label="Period">
+          <button type="button" data-kind="week" aria-pressed="false">Week</button>
+          <button type="button" data-kind="month" aria-pressed="true">Month</button>
+          <button type="button" data-kind="year" aria-pressed="false">Year</button>
+        </div>
+        <div class="period-nav">
+          <button id="dashPrev" class="btn icon" type="button" aria-label="Previous period">&#8249;</button>
+          <strong id="dashLabel" role="status" aria-live="polite"></strong>
+          <button id="dashNext" class="btn icon" type="button" aria-label="Next period">&#8250;</button>
+        </div>
+        <p id="dashStatus" class="banner hidden" role="status"></p>
+        <div id="dashTiles" class="tiles"></div>
+        <div id="dashCatCard" class="card hidden">
+          <div class="card-head">
+            <button id="dashBack" class="btn small hidden" type="button">&#8249; All categories</button>
+            <h3 id="dashCatTitle">By category</h3>
+          </div>
+          <div class="donut"><canvas id="dashDonut" role="img" aria-label="Spending by category"></canvas></div>
+          <ul id="dashLegend" class="legend"></ul>
+        </div>
+        <div id="dashBarCard" class="card hidden">
+          <h3 id="dashBarTitle">Spend per day</h3>
+          <div class="barbox"><canvas id="dashBar" role="img" aria-label="Spending over time"></canvas></div>
+        </div>
+        <div id="dashMerchCard" class="card hidden">
+          <h3>Top merchants</h3>
+          <ul id="dashMerchants" class="legend"></ul>
+        </div>
       </section>
 
       <section class="screen hidden" data-screen="import" aria-labelledby="importTitle">
