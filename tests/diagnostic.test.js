@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { makeStatement } from './fixtures/makeStatement.js';
 import { layoutDiagnostic } from '../src/import/diagnostic.js';
 
-const HEAD = 'Spendmark layout diagnostic (digits=9, letters=a, header labels kept)';
+const HEAD = 'Bahikhaata layout diagnostic (digits=9, letters=a, header labels kept)';
 const it = (page, y, x, text, w) => (w === undefined ? { page, x, y, text } : { page, x, y, w, text });
 const lines = (s) => s.split('\n');
 

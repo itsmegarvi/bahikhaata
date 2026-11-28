@@ -59,7 +59,7 @@ async function joinViaCard(user) {
 before(async () => {
   setLogLevel('silent');
   testEnv = await initializeTestEnvironment({
-    projectId: 'demo-spendmark',
+    projectId: 'demo-bahikhaata',
     firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
   });
 });
@@ -482,7 +482,7 @@ describe('join card warning: household footprint read from the server (R26 re-re
   // app's persistent cache: a later listener on a synced query is first served from that cache.
   const apps = [];
   function warmClient(uid, email) {
-    const app = initializeApp({ projectId: 'demo-spendmark', apiKey: 'demo-key' }, `warm-${uid}-${apps.length}`);
+    const app = initializeApp({ projectId: 'demo-bahikhaata', apiKey: 'demo-key' }, `warm-${uid}-${apps.length}`);
     apps.push(app);
     const db = fs.initializeFirestore(app, { localCache: fs.memoryLocalCache({ garbageCollector: fs.memoryLruGarbageCollector() }) });
     fs.connectFirestoreEmulator(db, '127.0.0.1', 8080, { mockUserToken: { sub: uid, user_id: uid, email, email_verified: true } });

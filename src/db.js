@@ -1,4 +1,4 @@
-// Firestore access for Spendmark.
+// Firestore access for Bahikhaata.
 //
 // This module takes the Firestore functions as an argument (initDb) instead of importing
 // them, so the same code runs in the browser with the vendored SDK (src/app.js passes

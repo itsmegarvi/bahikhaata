@@ -23,7 +23,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
-const PROJECT_ID = 'demo-spendmark';
+const PROJECT_ID = 'demo-bahikhaata';
 const HID = 'h1';
 const ADMIN = 'admin';
 const B = 'memberB';

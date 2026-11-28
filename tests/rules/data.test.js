@@ -41,7 +41,7 @@ const exp = (o = {}) => ({ type: 'expense', amountPaise: 25000, date: '2026-11-0
 before(async () => {
   setLogLevel('silent');
   testEnv = await initializeTestEnvironment({
-    projectId: 'demo-spendmark',
+    projectId: 'demo-bahikhaata',
     firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
   });
 });

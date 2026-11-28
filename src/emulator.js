@@ -1,7 +1,7 @@
 // Dev-only emulator mode: lets the UI run against the local Firebase emulators without a real
 // Firebase project. It is on ONLY when the page is served from localhost or 127.0.0.1 AND the
 // URL carries ?emulator=1. On any other host (GitHub Pages included) it is always off.
-// Start the emulators with: npx firebase emulators:start --only auth,firestore --project demo-spendmark
+// Start the emulators with: npx firebase emulators:start --only auth,firestore --project demo-bahikhaata
 
 const HOSTS = ['localhost', '127.0.0.1'];
 
@@ -24,8 +24,8 @@ export function emulatorSetup(loc) {
     firestorePort: 8080,
     config: {
       apiKey: 'demo-api-key',
-      authDomain: 'demo-spendmark.firebaseapp.com',
-      projectId: 'demo-spendmark',
+      authDomain: 'demo-bahikhaata.firebaseapp.com',
+      projectId: 'demo-bahikhaata',
       appId: 'demo-app',
     },
   };

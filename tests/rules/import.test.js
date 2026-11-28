@@ -50,7 +50,7 @@ const rows = async (txns, existing = []) => {
 before(async () => {
   setLogLevel('silent');
   testEnv = await initializeTestEnvironment({
-    projectId: 'demo-spendmark',
+    projectId: 'demo-bahikhaata',
     firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
   });
 });

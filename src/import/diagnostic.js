@@ -6,7 +6,7 @@ import { groupLines } from './tableParser.js';
 
 /** @typedef {import('./types.js').Item} Item */
 
-const FIRST_LINE = 'Spendmark layout diagnostic (digits=9, letters=a, header labels kept)';
+const FIRST_LINE = 'Bahikhaata layout diagnostic (digits=9, letters=a, header labels kept)';
 
 /**
  * Allowlist: only ASCII space/punctuation/symbols and currency symbols survive. Letters and the

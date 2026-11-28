@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Spendmark security rules. Design spec section 6 "Security rules (intent)" and section 9.
+// Bahikhaata security rules. Design spec section 6 "Security rules (intent)" and section 9.
 // Membership = households/{hid}/members/{uid} exists. The admin is households/{hid}.adminUid.
 // The admin can read everything in the household but never writes another member's data.
 service cloud.firestore {

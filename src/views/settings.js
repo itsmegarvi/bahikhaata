@@ -15,7 +15,7 @@ export const ADMIN_NOTICE = 'Everyone you invite can add their own expenses. The
 const removeText = (name) => `Remove ${name} from the household?\n\n`
   + `${name} loses access to this household straight away. Their past expenses stay in the household `
   + 'and remain visible to you. To come back they need a new invite from you: the next time they open '
-  + 'Spendmark they are offered to join it, or to start their own household.';
+  + 'Bahikhaata they are offered to join it, or to start their own household.';
 
 /**
  * @param {{hid: string, role: string|null, user: {uid: string, email?: string|null}}} session
@@ -86,7 +86,7 @@ export function mountSettings(session) {
       wasMember = true;
       showVis(m.defaultVisibility === 'shared' ? 'shared' : 'private');
     } else if (wasMember) {
-      toast('The admin removed you from this household. Close and reopen Spendmark to join again with a new invite or start your own household.');
+      toast('The admin removed you from this household. Close and reopen Bahikhaata to join again with a new invite or start your own household.');
     }
   }, () => {}));
 
@@ -110,7 +110,7 @@ export function mountSettings(session) {
         const r = await inviteMember(hid, check.email, session.user.email);
         say(r.status === 'already-invited'
           ? `${r.email} is already invited.`
-          : `Invited ${r.email}. Ask them to sign in to Spendmark with that Google account.`);
+          : `Invited ${r.email}. Ask them to sign in to Bahikhaata with that Google account.`);
         input.value = '';
       } catch (e) {
         say(`Could not send the invite (${e?.code || e?.message || 'error'}). Inviting needs a connection.`, true);

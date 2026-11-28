@@ -9,7 +9,7 @@ import { initDb, ensureHousehold, joinInvitedHousehold, startOwnHousehold } from
 
 const { collection, deleteDoc, doc, getDoc, getDocs, setDoc, setLogLevel } = fs;
 
-const PROJECT_ID = 'demo-spendmark';
+const PROJECT_ID = 'demo-bahikhaata';
 
 let testEnv;
 

@@ -1,4 +1,4 @@
-// Spendmark app shell: sign-in, household bootstrap, bottom-nav screens, offline state.
+// Bahikhaata app shell: sign-in, household bootstrap, bottom-nav screens, offline state.
 import { firebaseConfig } from '../firebase-config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
@@ -75,7 +75,7 @@ addEventListener('offline', renderNetwork);
 
 /* ---------------- household cache (for offline start) ---------------- */
 
-const cacheKey = (uid) => `spendmark.household.${uid}`;
+const cacheKey = (uid) => `bahikhaata.household.${uid}`;
 
 function readCachedHousehold(uid) {
   try {
@@ -178,7 +178,7 @@ async function exportOwn(kind) {
       msg.textContent = 'You have no expenses to export yet.';
       return;
     }
-    const name = `spendmark-expenses-${todayLocal()}`;
+    const name = `bahikhaata-expenses-${todayLocal()}`;
     if (kind === 'csv') download(`${name}.csv`, 'text/csv;charset=utf-8', toCsv(expenses, cats, subs));
     else download(`${name}.json`, 'application/json', toJson(expenses));
     msg.textContent = `Exported ${expenses.length} expense${expenses.length === 1 ? '' : 's'}.`;
@@ -284,7 +284,7 @@ function onBackground(user, cached, household) {
     case 'moved':
       // Joined another household on another device: open that one from the next start.
       writeCachedHousehold(user.uid, { hid: household.hid, role: household.role });
-      toast('You are now in another household (joined on another device). Close and reopen Spendmark to switch to it.');
+      toast('You are now in another household (joined on another device). Close and reopen Bahikhaata to switch to it.');
       break;
     default:
       break; // same household: nothing to do

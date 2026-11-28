@@ -108,7 +108,7 @@ export function renderJoinCard(root, { invites, removed, newUser, role = null, l
 export function renderRemoved(root, { onStartOwn, onRetry, onSignOut }) {
   root.innerHTML = `
     <h1 id="joinTitle">You were removed from a household</h1>
-    <p>Ask the admin for a new invite. If you just want to use Spendmark alone, start your own household.</p>
+    <p>Ask the admin for a new invite. If you just want to use Bahikhaata alone, start your own household.</p>
     <div class="join-actions">
       <button id="startOwnBtn" class="btn primary" type="button">Start my own household</button>
       <button id="retryInviteBtn" class="btn" type="button">Try again</button>

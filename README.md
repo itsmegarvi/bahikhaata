@@ -1,10 +1,10 @@
-# Spendmark
+# Bahikhaata
 
 A household expense tracker. Log spending by hand or import a bank statement, and see weekly, monthly and yearly totals by category. It's a PWA: install it on Android, use it offline, and share one household between family members with Google sign-in.
 
 Every expense is **private by default**. Sharing is per expense. **The household admin can see all expenses**, including private ones, but cannot edit or delete anyone else's.
 
-**App address (once set up):** `https://<your-username>.github.io/spendmark/`
+**App address (once set up):** `https://<your-username>.github.io/bahikhaata/`
 
 ## What works (v0.5.1)
 - Google sign-in. Anyone with a Google account can sign in to your Firebase project and gets their own, separate household; they can see nothing of yours unless you invite them.
@@ -23,18 +23,18 @@ Every expense is **private by default**. Sharing is per expense. **The household
 You need a Google account and a GitHub account. The Firebase free (Spark) plan is enough, so you don't need a card. On a phone, turn on Chrome's **⋮ → Desktop site** for the GitHub and Firebase consoles.
 
 ## 1. Put the app on GitHub Pages
-1. Push this repo to GitHub as `spendmark` (or fork it).
+1. Push this repo to GitHub as `bahikhaata` (or fork it).
 2. In the repo, go to **Settings → Pages**. Set Source to **Deploy from a branch**, Branch to `main`, folder `/ (root)`, and tap **Save**.
-3. After about a minute the app is at `https://<your-username>.github.io/spendmark/`. Until step 3 is done it shows the sign-in screen with a "Firebase isn't set up yet" notice.
+3. After about a minute the app is at `https://<your-username>.github.io/bahikhaata/`. Until step 3 is done it shows the sign-in screen with a "Firebase isn't set up yet" notice.
 
 ## 2. Create the Firebase project
 Use console.firebase.google.com.
-1. Tap **Create a project**, name it `spendmark`, and turn off Google Analytics.
+1. Tap **Create a project**, name it `bahikhaata`, and turn off Google Analytics.
 2. Open **Build → Authentication → Get started**.
    - Under **Sign-in method**, enable **Google**. Pick your support email and save.
    - Under **Settings → Authorized domains**, tap **Add domain** and enter `<your-username>.github.io`.
 3. Open **Build → Firestore Database → Create database**. Pick a region near you (e.g. `asia-south1`) and **production mode**.
-4. Tap **⚙ → Project settings → General**. Under **Your apps**, tap **</>** (Web), enter the nickname `spendmark`, and register. Skip Firebase Hosting.
+4. Tap **⚙ → Project settings → General**. Under **Your apps**, tap **</>** (Web), enter the nickname `bahikhaata`, and register. Skip Firebase Hosting.
    Copy the values from the `firebaseConfig` block.
    Don't use **Service accounts → Generate new private key**. That key is a real secret, and the app doesn't need it.
 
@@ -69,7 +69,7 @@ Use **Firestore Database**, not **Realtime Database**. Deploy the rules again wh
 
 ## 5. Sign in and install
 1. Open the app and tap **Sign in with Google**. Your household is created on the first sign-in, with you as admin.
-2. In Chrome on Android, tap **⋮ → Install app** (or **Add to Home screen**). Spendmark now opens like a normal app and works offline.
+2. In Chrome on Android, tap **⋮ → Install app** (or **Add to Home screen**). Bahikhaata now opens like a normal app and works offline.
 3. Family members: see **Family** below.
 
 ## Family
@@ -77,7 +77,7 @@ Use **Firestore Database**, not **Realtime Database**. Deploy the rules again wh
 **Privacy statement.** Everyone you invite can add their own expenses. Their expenses are private by default; they can share individual expenses with the household. As the household admin you can see all expenses, including private ones, but you cannot edit or delete theirs. Tell family members this before they join. (The app shows this on the invite form and on the join card, members see "The household admin can see all expenses." in their Settings, and the sign-in screen says it too.)
 
 - **Inviting (admin):** **Settings → Family**, type the family member's Google account email, tap **Invite**. Emails are case-insensitive. The invite shows under **Pending invites** until it is used; **Revoke** cancels it.
-- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. They see a **join card**: "You've been invited to join a household", one line per pending invite saying who sent it (the admin's Google email, which the rules check, so it cannot be faked) and for which email, the privacy notice, and a **Join** button per invite. Only join if you know the person who invited you. Someone signing in for the first time also gets **Start my own household instead**. Someone who already uses Spendmark (and so already has a household of their own) gets **Not now**, which opens their current household and asks again at the next app start. Nothing switches until they tap **Join**.
+- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. They see a **join card**: "You've been invited to join a household", one line per pending invite saying who sent it (the admin's Google email, which the rules check, so it cannot be faked) and for which email, the privacy notice, and a **Join** button per invite. Only join if you know the person who invited you. Someone signing in for the first time also gets **Start my own household instead**. Someone who already uses Bahikhaata (and so already has a household of their own) gets **Not now**, which opens their current household and asks again at the next app start. Nothing switches until they tap **Join**.
 - **What happens to the old household when you join:** it stays where it is; the app no longer shows it. It cannot be deleted (Firestore rules never allow deleting a household), and expenses cannot be moved between households. If it is empty (you are its only member and logged nothing there), Join just works. Otherwise the card says plainly how many of your expenses stay behind and will no longer be visible to you, and asks you to confirm a second time. **If you were a member there (not its admin), you are still listed in that household and its admin can still see your expenses there, including private ones, until they remove you**; the card says so too.
 - **Invites are single-use:** joining uses that invite up, so it disappears from **Pending invites**. Other pending invites for the same email stay.
 - **What is private and what is shared:** every expense starts private (**Settings → Default visibility for new expenses** can change that per person), and each expense has its own **Shared with household** switch. A member sees their own expenses plus the ones anyone marked shared. The **Dashboard** offers **Mine** and **Household shared**.
@@ -118,7 +118,7 @@ python3 -m http.server 5173   # or: npx serve .   then open http://localhost:517
 
 - **Try the UI without a Firebase project (emulator mode).** Dev only. In one terminal start the local emulators (JDK 21+, see below):
   ```sh
-  PATH=/opt/homebrew/opt/openjdk/bin:$PATH npx firebase emulators:start --only auth,firestore --project demo-spendmark
+  PATH=/opt/homebrew/opt/openjdk/bin:$PATH npx firebase emulators:start --only auth,firestore --project demo-bahikhaata
   ```
   In another, serve the app (`python3 -m http.server 5173`) and open `http://localhost:5173/?emulator=1` (or `http://127.0.0.1:5173/?emulator=1`). Tap **Sign in with Google**: the Auth emulator shows a fake account picker; **Add new account** with any made-up email (no password, nothing real). Data lives only in the emulator and is gone when it stops. Emulator mode is on only for `localhost`/`127.0.0.1` with `?emulator=1`; on any other host the flag is ignored. To try two people at once, sign in as one on `localhost` and the other on `127.0.0.1` (separate sign-in state). To put the second person in the first one's household, invite their made-up email in the first one's **Settings → Family**; when the second one signs in they see the join card and tap **Join**. Emulator accounts created through the fake picker may have `emailVerified: false`, and the rules only let a verified email join: if no join card appears, mark the account verified in the Auth emulator first (for example its REST API `accounts:update` with `emailVerified: true` and `Authorization: Bearer owner`).
 - `npm run test:rules` runs the Firestore emulator, which needs **JDK 21 or newer**. On macOS: `brew install openjdk`, then run it as `PATH=/opt/homebrew/opt/openjdk/bin:$PATH npm run test:rules`.

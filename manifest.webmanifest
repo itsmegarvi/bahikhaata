@@ -1,6 +1,6 @@
 {
-  "name": "Spendmark: Household Expenses",
-  "short_name": "Spendmark",
+  "name": "Bahikhaata: Household Expenses",
+  "short_name": "Bahikhaata",
   "description": "Household expense tracker. Private by default.",
   "start_url": "./",
   "scope": "./",

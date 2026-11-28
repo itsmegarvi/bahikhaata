@@ -1,4 +1,4 @@
-# Spendmark: design
+# Bahikhaata: design
 
 Status: draft for approval. Date: 2026-11-28.
 
@@ -8,7 +8,7 @@ A personal expense tracker that works on phone and laptop, keeps the data privat
 
 The main habit is **logging expenses from today onward**. Bank-statement import is a second feature: it backfills history and reconciles what was logged by hand. The owner banks with SBI, pays by GPay and Amazon Pay UPI, and will mostly import **PDF** statements.
 
-Sibling project: Shelfmark (`../shelfmark`), a vanilla-JS PWA on GitHub Pages with Firebase Auth and Firestore. Spendmark reuses that stack and style so the owner already knows how to run and deploy it.
+Sibling project: Shelfmark (`../shelfmark`), a vanilla-JS PWA on GitHub Pages with Firebase Auth and Firestore. Bahikhaata reuses that stack and style so the owner already knows how to run and deploy it.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -62,7 +62,7 @@ Sibling project: Shelfmark (`../shelfmark`), a vanilla-JS PWA on GitHub Pages wi
 - PWA: plain ES modules, no build step (matches Shelfmark). Service worker caches the app shell, Chart.js, SheetJS and pdf.js, all pinned to exact versions and vendored in the repo, so the app and import work offline.
 - Firestore offline persistence on, with multi-tab support.
 - All aggregation (week, month, year, category share) runs client-side. A personal or family tracker produces thousands of rows a year, not millions.
-- Hosting at `https://<user>.github.io/spendmark/`.
+- Hosting at `https://<user>.github.io/bahikhaata/`.
 - Sign-in: Google sign-in via Firebase, reusing whatever approach Shelfmark already uses on GitHub Pages. The owner's phone is Android with Chrome (per Shelfmark's setup notes). Installed iOS PWAs are not tested in v1, and family members' phones are checked when they join.
 
 ## 6. Data model

@@ -128,5 +128,5 @@ test('CACHE, VERSION and package.json agree', () => {
   const version = readFileSync(new URL('src/app.js', ROOT), 'utf8').match(/export const VERSION = '([^']+)'/)[1];
   const cache = SRC.match(/const CACHE = '([^']+)'/)[1];
   assert.equal(version, pkg);
-  assert.equal(cache, `spendmark-v${pkg}`);
+  assert.equal(cache, `bahikhaata-v${pkg}`);
 });

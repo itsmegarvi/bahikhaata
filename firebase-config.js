@@ -1,4 +1,4 @@
-// Firebase web app config for Spendmark. Replace every REPLACE_WITH_... value with the
+// Firebase web app config for Bahikhaata. Replace every REPLACE_WITH_... value with the
 // config from your Firebase project (see README.md, "2. Create the Firebase project"):
 // Firebase console -> Project settings -> General -> Your apps -> Web app -> Config.
 //

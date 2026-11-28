@@ -1,14 +1,14 @@
-# Spendmark Implementation Plan
+# Bahikhaata Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build Spendmark, a multi-user expense tracker PWA with a dashboard, on-device SBI PDF statement import, and private-by-default family sharing.
+**Goal:** Build Bahikhaata, a multi-user expense tracker PWA with a dashboard, on-device SBI PDF statement import, and private-by-default family sharing.
 
 **Architecture:** A no-build-step ES-module PWA on GitHub Pages, backed by Firebase Auth and Firestore with household-scoped data. All aggregation and statement parsing run in the browser. Pure logic lives in small modules under `src/` and is tested with Node's built-in test runner. Firestore rules are tested in the Firebase emulator.
 
 **Tech Stack:** Vanilla ES modules, Firebase (Auth, Firestore), pdf.js, SheetJS, Chart.js (all vendored, pinned), Node 20 `node --test`, `@firebase/rules-unit-testing`, `pdf-lib` (fixtures only).
 
-**Spec:** `docs/superpowers/specs/2026-11-28-spendmark-design.md`. Read it before starting. Section numbers below refer to it.
+**Spec:** `docs/superpowers/specs/2026-11-28-bahikhaata-design.md`. Read it before starting. Section numbers below refer to it.
 
 ## Global Constraints
 

@@ -1,8 +1,8 @@
-// Spendmark service worker: precaches the app shell and the vendored libraries so the
+// Bahikhaata service worker: precaches the app shell and the vendored libraries so the
 // app opens offline and starts without waiting on the network. Bump CACHE (with VERSION in
 // src/app.js and package.json; tests/sw.test.js checks they agree) whenever any file below
 // changes so installed copies update.
-const CACHE = 'spendmark-v0.5.1';
+const CACHE = 'bahikhaata-v0.5.1';
 const SHELL = [
   './',
   'index.html',
