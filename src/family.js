@@ -41,10 +41,12 @@ export function inviteOfferText({ email, invitedByEmail }) {
  * What the join card must warn about before a user leaves their current household (ruling R26).
  * null when the household is trivially empty: they are its only member and own no expenses there.
  * A null count means "could not tell" (offline, or not readable) and warns as if non-empty.
- * @param {{ownExpenses: number|null, otherMembers: number|null}} footprint
+ * role 'member' (not the admin there): leaving by joining another household keeps their members
+ * doc, so the old admin still lists them and still reads their expenses there (final review I8).
+ * @param {{ownExpenses: number|null, otherMembers: number|null, role?: string|null}} footprint
  * @returns {string|null}
  */
-export function joinWarning({ ownExpenses, otherMembers }) {
+export function joinWarning({ ownExpenses, otherMembers, role = null }) {
   const known = (n) => typeof n === 'number' && Number.isFinite(n);
   if (ownExpenses === 0 && otherMembers === 0) return null;
   const parts = [];
@@ -58,6 +60,9 @@ export function joinWarning({ ownExpenses, otherMembers }) {
   }
   if (!known(ownExpenses) || !known(otherMembers)) {
     parts.push('We could not check your current household. If it has other members or expenses, they will stay behind.');
+  }
+  if (role === 'member') {
+    parts.push('The admin of your current household will still list you as a member and can still see your expenses there, including private ones, until they remove you.');
   }
   return parts.join(' ');
 }

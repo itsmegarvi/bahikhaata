@@ -72,3 +72,13 @@ test('inviteOfferText names the inviting admin by email, or an unknown inviter f
   assert.equal(inviteOfferText({ email: 'b@example.com', invitedByEmail: null }), 'From an unknown inviter, for b@example.com');
   assert.equal(inviteOfferText({ email: 'b@example.com' }), 'From an unknown inviter, for b@example.com');
 });
+
+// I8: a non-admin who leaves by joining another household keeps their members doc there, so the
+// old admin still lists them and still reads their expenses there. The card must say so.
+test('joinWarning for a member (not the admin) says the old admin still lists them and sees their expenses', () => {
+  const w = joinWarning({ ownExpenses: 3, otherMembers: null, role: 'member' });
+  assert.match(w, /Your 3 expenses stay in your current household/);
+  assert.match(w, /admin of your current household will still list you as a member and can still see your expenses there, including private ones/);
+  assert.doesNotMatch(joinWarning({ ownExpenses: 3, otherMembers: 0, role: 'admin' }), /still list you/);
+  assert.match(joinWarning({ ownExpenses: 0, otherMembers: null, role: 'member' }), /still list you/);
+});
