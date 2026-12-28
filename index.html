@@ -30,10 +30,19 @@
         <img src="icons/icon.svg" alt="" width="64" height="64">
         <h1 id="signInTitle">Bahikhaata</h1>
         <p class="muted">Track household spending. Every expense is private unless you share it.</p>
+        <form id="configForm" class="config-form hidden" novalidate autocomplete="off" aria-labelledby="configTitle">
+          <h2 id="configTitle">Connect your Firebase project</h2>
+          <p class="note">In the Firebase console open ⚙ Project settings → General → Your apps → your web app, and copy the <code>firebaseConfig</code> block. Joining someone's household? Ask them for it: it's under Settings → Firebase project → Copy config. It is saved on this device only.</p>
+          <label for="configInput" class="visually-hidden">Firebase config</label>
+          <textarea id="configInput" rows="8" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="const firebaseConfig = {&#10;  apiKey: &quot;…&quot;,&#10;  authDomain: &quot;…&quot;,&#10;  …&#10;};" aria-describedby="configError"></textarea>
+          <p id="configError" class="error hidden" role="alert"></p>
+          <button id="configSaveBtn" class="btn primary" type="submit">Save and continue</button>
+        </form>
         <button id="signInBtn" class="btn primary" type="button">Sign in with Google</button>
         <p class="note">Invited to a household? Sign in with the invited Google account: you will see who invited you and be asked whether to join. In a household, the admin can see all expenses, including private ones, but cannot edit or delete yours.</p>
         <p id="signInNote" class="note hidden"></p>
         <p id="signInError" class="error hidden" role="alert"></p>
+        <button id="changeProjectBtn" class="btn small hidden" type="button">Use a different Firebase project</button>
       </div>
     </section>
 
@@ -144,6 +153,15 @@
           <p id="accountInfo"></p>
           <p id="householdInfo" class="muted"></p>
           <button id="signOutBtn" class="btn" type="button">Sign out</button>
+        </div>
+        <div class="card">
+          <h3>Firebase project</h3>
+          <p id="projectInfo" class="muted"></p>
+          <div class="row-actions">
+            <button id="copyConfigBtn" class="btn" type="button">Copy config</button>
+            <button id="switchProjectBtn" class="btn" type="button">Switch project</button>
+          </div>
+          <p id="projectMsg" class="note" role="status" aria-live="polite"></p>
         </div>
         <div id="settingsFamily"></div>
         <div id="settingsCategories"></div>

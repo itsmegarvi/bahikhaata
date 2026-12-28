@@ -87,6 +87,15 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; }
 .signin { max-width: 360px; width: 100%; text-align: center; padding: 28px 20px; }
 .signin img { border-radius: 16px; }
 .signin .btn { width: 100%; margin-top: 8px; }
+.config-form { text-align: left; margin-top: 16px; }
+.config-form h2 { font-size: 17px; margin: 0; }
+.config-form textarea {
+  display: block; width: 100%; min-height: 150px; margin-top: 12px; padding: 10px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical;
+}
+.config-form textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+#projectMsg:empty { display: none; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center;

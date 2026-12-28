@@ -1,5 +1,5 @@
 // Bahikhaata app shell: sign-in, household bootstrap, bottom-nav screens, offline state.
-import { firebaseConfig } from '../firebase-config.js';
+import { clearConfig, loadConfig, parseConfig, saveConfig } from './config.js';
 import { initFirebase, isConfigured, onUser, redirectResult, signIn, signOut } from './auth.js';
 import * as fs from '../vendor/firebase/13.3.0/firebase-firestore.js';
 import {
@@ -20,7 +20,7 @@ import { mountCategories } from './views/categories.js';
 import { backgroundAction, backgroundErrorAction, setupErrorText } from './startup.js';
 import { toast } from './ui.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.6.0';
 const TABS = ['add', 'dashboard', 'import', 'settings'];
 const VIEWS = ['viewLoading', 'viewSignIn', 'viewSetupError', 'viewJoin', 'viewApp'];
 
@@ -389,21 +389,84 @@ function signInErrorText(e) {
   return `Sign-in failed${e?.code ? `: ${e.code}` : ''}. ${navigator.onLine ? 'Please try again.' : 'You are offline.'}`;
 }
 
+/* ---------------- Firebase config (entered in the app, src/config.js) ---------------- */
+
+function storage() {
+  try {
+    return localStorage;
+  } catch {
+    return null; // storage blocked: the config form says so on save
+  }
+}
+
+// First start on this device: ask for the project's web config instead of signing in.
+function showConfigForm() {
+  $('#signInBtn').classList.add('hidden');
+  $('#configForm').classList.remove('hidden');
+  showSignIn({ note: '', error: '' });
+  $('#configForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const err = $('#configError');
+    const { config, error } = parseConfig($('#configInput').value);
+    if (!error) {
+      try {
+        saveConfig(storage(), config);
+      } catch {
+        err.textContent = 'Could not save on this device (storage is blocked). Turn off private browsing and try again.';
+        err.classList.remove('hidden');
+        return;
+      }
+      location.reload(); // start again with the saved config
+      return;
+    }
+    err.textContent = error;
+    err.classList.remove('hidden');
+    $('#configInput').setAttribute('aria-invalid', 'true');
+  });
+}
+
+function mountProjectCard(config) {
+  $('#projectInfo').textContent = emulator
+    ? `Emulator project ${config.projectId} (local test data).`
+    : `Connected to ${config.projectId}. Everyone in your household uses this same project.`;
+  $('#switchProjectBtn').classList.toggle('hidden', Boolean(emulator));
+  // On the sign-in screen too, so a wrong config can be replaced before anyone signs in.
+  $('#changeProjectBtn').classList.toggle('hidden', Boolean(emulator));
+  $('#changeProjectBtn').addEventListener('click', () => {
+    if (!confirm(`Forget the Firebase project ${config.projectId} on this device and enter another one?`)) return;
+    clearConfig(storage());
+    location.reload();
+  });
+  $('#copyConfigBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
+      $('#projectMsg').textContent = 'Copied. Send it to a family member you invited: they paste it when they first open Bahikhaata.';
+    } catch {
+      $('#projectMsg').textContent = 'Could not copy on this device.';
+    }
+  });
+  $('#switchProjectBtn').addEventListener('click', async () => {
+    if (!confirm('Sign out and connect this device to a different Firebase project? Your data stays in the current project.')) return;
+    await signOut().catch(() => {});
+    clearConfig(storage());
+    location.reload();
+  });
+}
+
 /* ---------------- start ---------------- */
 
 function start() {
   $('#version').textContent = VERSION;
   renderNetwork();
   $('#emulatorBanner').classList.toggle('hidden', !emulator);
-  const config = emulator ? emulator.config : firebaseConfig;
+  const store = storage();
+  const config = emulator ? emulator.config : (store && loadConfig(store));
 
   if (!isConfigured(config)) {
-    $('#signInBtn').disabled = true;
-    showSignIn({
-      note: 'Firebase isn\'t set up yet. Replace the placeholder values in <code>firebase-config.js</code> with your project\'s web config (see README.md).',
-    });
+    showConfigForm();
     return;
   }
+  mountProjectCard(config);
 
   const app = initFirebase(config, { emulatorUrl: emulator?.authUrl });
   const db = fs.initializeFirestore(app, {

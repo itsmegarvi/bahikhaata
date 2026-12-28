@@ -21,7 +21,7 @@ const REDIRECT_FALLBACK = [
 
 let auth = null;
 
-// True when firebase-config.js holds a real config rather than the shipped placeholders.
+// True for a real config (saved in the app, src/config.js) rather than none or placeholders.
 export function isConfigured(config) {
   return !!config
     && typeof config.apiKey === 'string'

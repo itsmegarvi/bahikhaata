@@ -6,7 +6,7 @@ Every expense is **private by default**. Sharing is per expense. **The household
 
 **App address (once set up):** `https://<your-username>.github.io/bahikhaata/`
 
-## What works (v0.5.1)
+## What works (v0.6.0)
 - Google sign-in. Anyone with a Google account can sign in to your Firebase project and gets their own, separate household; they can see nothing of yours unless you invite them.
 - First sign-in creates your household, with you as admin. Someone you invite sees a join card (with your email) when they sign in with the invited Google account and joins only if they tap **Join**.
 - Bottom navigation: **Add**, **Dashboard**, **Import**, **Settings**.
@@ -14,7 +14,7 @@ Every expense is **private by default**. Sharing is per expense. **The household
 - **Recent** list under the form: your expenses plus anything shared with you. **Edit** opens it in the form (editing keeps an imported row's direction, e.g. a refund stays income); **Delete** removes it, with **Undo** for a few seconds. Works offline and syncs later.
 - **Dashboard:** this week, month or year by category and subcategory, compared with the previous period, a trend chart and top merchants. Views: **Mine**, **Household shared**, and for the admin **Everyone**.
 - **Import** a bank statement (PDF, CSV, Excel or text): see **Import** below.
-- **Settings:** account, default visibility, **Family** (admin), **Categories** (everyone: add, rename, archive or unarchive categories and subcategories), **Export** and the privacy text.
+- **Settings:** account, **Firebase project**, default visibility, **Family** (admin), **Categories** (everyone: add, rename, archive or unarchive categories and subcategories), **Export** and the privacy text.
 - **Export** (Settings): download your own expenses as CSV or JSON. Nothing is sent anywhere.
 - Works offline after the first visit. Dark and light follow your phone.
 
@@ -25,7 +25,7 @@ You need a Google account and a GitHub account. The Firebase free (Spark) plan i
 ## 1. Put the app on GitHub Pages
 1. Push this repo to GitHub as `bahikhaata` (or fork it).
 2. In the repo, go to **Settings → Pages**. Set Source to **Deploy from a branch**, Branch to `main`, folder `/ (root)`, and tap **Save**.
-3. After about a minute the app is at `https://<your-username>.github.io/bahikhaata/`. Until step 3 is done it shows the sign-in screen with a "Firebase isn't set up yet" notice.
+3. After about a minute the app is at `https://<your-username>.github.io/bahikhaata/`. Until step 3 is done it asks you to connect a Firebase project.
 
 ## 2. Create the Firebase project
 Use console.firebase.google.com.
@@ -39,18 +39,9 @@ Use console.firebase.google.com.
    Don't use **Service accounts → Generate new private key**. That key is a real secret, and the app doesn't need it.
 
 ## 3. Connect the app to your project
-Open `firebase-config.js` and replace every `REPLACE_WITH_...` value with the matching value you copied:
-```js
-export const firebaseConfig = {
-  apiKey: '…',
-  authDomain: '<project-id>.firebaseapp.com',
-  projectId: '<project-id>',
-  storageBucket: '…',
-  messagingSenderId: '…',
-  appId: '…',
-};
-```
-Also bump the version (see **Shipping changes** in Notes) so installed copies pick up the change. Commit and push.
+Nothing to commit: the config is entered in the app, not stored in the repo. Open the app address. The first time on each device it shows **Connect your Firebase project**: paste the whole `firebaseConfig` block you copied (the `const firebaseConfig = { … };` lines are fine as they are) and tap **Save and continue**. It is saved on that device only (browser storage).
+
+Later, **Settings → Firebase project** shows which project the device uses, **Copy config** copies it to send to a family member, and **Switch project** signs out and asks for another one. If a wrong config was saved, the sign-in screen has **Use a different Firebase project**.
 
 The `apiKey` isn't a secret. It only names your project. The security rules (next step) are what keep each household's data private.
 
@@ -77,7 +68,7 @@ Use **Firestore Database**, not **Realtime Database**. Deploy the rules again wh
 **Privacy statement.** Everyone you invite can add their own expenses. Their expenses are private by default; they can share individual expenses with the household. As the household admin you can see all expenses, including private ones, but you cannot edit or delete theirs. Tell family members this before they join. (The app shows this on the invite form and on the join card, members see "The household admin can see all expenses." in their Settings, and the sign-in screen says it too.)
 
 - **Inviting (admin):** **Settings → Family**, type the family member's Google account email, tap **Invite**. Emails are case-insensitive. The invite shows under **Pending invites** until it is used; **Revoke** cancels it.
-- **Joining (family member):** open the app address and tap **Sign in with Google** with the invited account. They see a **join card**: "You've been invited to join a household", one line per pending invite saying who sent it (the admin's Google email, which the rules check, so it cannot be faked) and for which email, the privacy notice, and a **Join** button per invite. Only join if you know the person who invited you. Someone signing in for the first time also gets **Start my own household instead**. Someone who already uses Bahikhaata (and so already has a household of their own) gets **Not now**, which opens their current household and asks again at the next app start. Nothing switches until they tap **Join**.
+- **Joining (family member):** open the app address. The first time, paste the config the admin sent (**Settings → Firebase project → Copy config** on the admin's phone), then tap **Sign in with Google** with the invited account. They see a **join card**: "You've been invited to join a household", one line per pending invite saying who sent it (the admin's Google email, which the rules check, so it cannot be faked) and for which email, the privacy notice, and a **Join** button per invite. Only join if you know the person who invited you. Someone signing in for the first time also gets **Start my own household instead**. Someone who already uses Bahikhaata (and so already has a household of their own) gets **Not now**, which opens their current household and asks again at the next app start. Nothing switches until they tap **Join**.
 - **What happens to the old household when you join:** it stays where it is; the app no longer shows it. It cannot be deleted (Firestore rules never allow deleting a household), and expenses cannot be moved between households. If it is empty (you are its only member and logged nothing there), Join just works. Otherwise the card says plainly how many of your expenses stay behind and will no longer be visible to you, and asks you to confirm a second time. **If you were a member there (not its admin), you are still listed in that household and its admin can still see your expenses there, including private ones, until they remove you**; the card says so too.
 - **Invites are single-use:** joining uses that invite up, so it disappears from **Pending invites**. Other pending invites for the same email stay.
 - **What is private and what is shared:** every expense starts private (**Settings → Default visibility for new expenses** can change that per person), and each expense has its own **Shared with household** switch. A member sees their own expenses plus the ones anyone marked shared. The **Dashboard** offers **Mine** and **Household shared**.

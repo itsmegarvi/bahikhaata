@@ -117,7 +117,7 @@ function walk(dir) {
 test('sw.js SHELL lists exactly the runtime app files, and every vendored path exists', () => {
   const shell = shellOf(SRC);
   assert.equal(new Set(shell).size, shell.length, 'no duplicates');
-  const runtime = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'firebase-config.js',
+  const runtime = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
     ...walk('src/').filter((f) => f.endsWith('.js')), ...walk('icons/')].sort();
   assert.deepEqual(shell.filter((p) => !p.startsWith('vendor/')).sort(), runtime);
   for (const p of shell.filter((x) => x.startsWith('vendor/'))) assert.ok(existsSync(new URL(p, ROOT)), `${p} exists`);

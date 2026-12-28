@@ -2,15 +2,15 @@
 // app opens offline and starts without waiting on the network. Bump CACHE (with VERSION in
 // src/app.js and package.json; tests/sw.test.js checks they agree) whenever any file below
 // changes so installed copies update.
-const CACHE = 'bahikhaata-v0.5.1';
+const CACHE = 'bahikhaata-v0.6.0';
 const SHELL = [
   './',
   'index.html',
   'styles.css',
   'manifest.webmanifest',
-  'firebase-config.js',
   'src/app.js',
   'src/auth.js',
+  'src/config.js',
   'src/db.js',
   'src/seed.js',
   'src/money.js',
